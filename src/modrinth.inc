@@ -6,8 +6,8 @@ mrContext dd 0
 mrRoot dd 0
 mrResult dd 0
 modSort dd 0
-mrHeader du 'Accept: application/json',13,10,'User-Agent: OFFSET/1.1.0 (native Minecraft launcher; Modrinth integration)',13,10,0
-mrPostHeader du 'Content-Type: application/json',13,10,'Accept: application/json',13,10,'User-Agent: OFFSET/1.1.0 (native Minecraft launcher; Modrinth integration)',13,10,0
+mrHeader du 'Accept: application/json',13,10,'User-Agent: OFFSET/1.2.0 (native Minecraft launcher; Modrinth integration)',13,10,0
+mrPostHeader du 'Content-Type: application/json',13,10,'Accept: application/json',13,10,'User-Agent: OFFSET/1.2.0 (native Minecraft launcher; Modrinth integration)',13,10,0
 mrMethodPost du 'POST',0
 mrSearchBase db 'https://api.modrinth.com/v2/search?limit=20&query=',0
 mrSearchMirror db 'https://mod.mcimirror.top/modrinth/v2/search?limit=20&query=',0

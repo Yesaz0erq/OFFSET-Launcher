@@ -24,6 +24,8 @@ peUiDownGlyph du 25BCh,0
 peUiDefaultVersion du '1.0.0',0
 peUiDefaultMr du 'OFFSET-pack.mrpack',0
 peUiDefaultZip du 'OFFSET-pack.zip',0
+peUiDefaultFull du 'OFFSET-full-pack.zip',0
+peUiFullSuffix du '-full.zip',0
 peUiMrExt du 'mrpack',0
 peUiZipExt du 'zip',0
 peUiMrSuffix du '.mrpack',0
@@ -96,7 +98,12 @@ proc PackExportUiInvalidate
  mov [peUiBytes],0
  mov [peUiExported],0
  mov word [peUiDestW],0
- invoke SetWindowTextW,[hPeUiPreview],sPackExportEmpty
+ mov eax,sPackExportEmpty
+ cmp [peUiFormat],5
+ jne @f
+ mov eax,sPackExportFullNote
+@@:
+ invoke SetWindowTextW,[hPeUiPreview],eax
  ret
 endp
 ; A version workspace can open export without selecting that version for launch.
@@ -145,7 +152,7 @@ proc PackExportUiOpen uses ebx,root,id
 .open:
  invoke lstrcpyW,addr previousRoot,gameDir
  invoke lstrcpyA,addr previousId,selectedVersion
- mov [packTab],3
+ mov [packTab],4
  stdcall GoPage,5
  invoke lstrcpyW,gameDir,addr previousRoot
  invoke lstrcpyA,selectedVersion,addr previousId
@@ -218,7 +225,12 @@ proc ShowPackExportControls uses esi
  stdcall PackExportUiSource
  cmp [peUiReady],0
  jne .show
- invoke SetWindowTextW,[hPeUiPreview],sPackExportEmpty
+ mov eax,sPackExportEmpty
+ cmp [peUiFormat],5
+ jne @f
+ mov eax,sPackExportFullNote
+@@:
+ invoke SetWindowTextW,[hPeUiPreview],eax
 .show:
  xor esi,esi
 .loop:
@@ -325,7 +337,7 @@ endp
 proc PackExportUiCommand,wparam
  cmp [currentPage],5
  jne .done
- cmp [packTab],3
+ cmp [packTab],4
  jne .done
  cmp [busy],0
  jne .done
@@ -485,18 +497,28 @@ proc PackExportUiChoose uses esi edi
  cmp word [peUiPickW],0
  jne .suffix
  mov eax,peUiDefaultZip
- cmp [peUiFormat],1
+ cmp [peUiFormat],5
  jne @f
- mov eax,peUiDefaultMr
+ mov eax,peUiDefaultFull
+ jmp .copyDef
 @@:
+ cmp [peUiFormat],1
+ jne .copyDef
+ mov eax,peUiDefaultMr
+.copyDef:
  invoke lstrcpyW,peUiPickW,eax
  jmp .dialog
 .suffix:
  mov eax,peUiZipSuffix
- cmp [peUiFormat],1
+ cmp [peUiFormat],5
  jne @f
- mov eax,peUiMrSuffix
+ mov eax,peUiFullSuffix
+ jmp .catSuf
 @@:
+ cmp [peUiFormat],1
+ jne .catSuf
+ mov eax,peUiMrSuffix
+.catSuf:
  invoke lstrcatW,peUiPickW,eax
 .dialog:
  mov edi,peUiSave
@@ -684,9 +706,10 @@ proc PaintPackExport,dc
  mov [segLabels+4],sCurseForge
  mov [segLabels+8],packFormatPrism
  mov [segLabels+12],packFormatMcbbs
+ mov [segLabels+16],sPackExportFull
  mov eax,[peUiFormat]
  dec eax
- stdcall Segmented,440,396,624,40,4,4,segLabels,eax,[fBody]
+ stdcall Segmented,440,396,624,40,5,4,segLabels,eax,[fSmall]
  stdcall Text,[dc],sPackExportContents,280,464,154,26,[fSmall],C_MUTED
  stdcall Button,[dc],sPackExportMods,440,456,116,40,[peUiMods]
  stdcall Button,[dc],sPackExportConfig,567,456,116,40,[peUiConfig]
@@ -778,15 +801,28 @@ proc ClickPackExport uses ebx,x,y
  jae .done
  mov eax,[x]
  sub eax,440
+ imul eax,5
  xor edx,edx
- mov ecx,156
+ mov ecx,624
  div ecx
  inc eax
+ cmp eax,5
+ jbe @f
+ mov eax,5
+@@:
  cmp eax,[peUiFormat]
  je .done
  mov [peUiFormat],eax
  mov word [peUiDestW],0
  mov [peUiExported],0
+ cmp [peUiReady],0
+ jne .redraw
+ mov eax,sPackExportEmpty
+ cmp [peUiFormat],5
+ jne @f
+ mov eax,sPackExportFullNote
+@@:
+ invoke SetWindowTextW,[hPeUiPreview],eax
  jmp .redraw
 .saves:
  cmp [y],456

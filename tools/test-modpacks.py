@@ -48,6 +48,10 @@ start:
     je .blockedCollectCheck
     cmp eax,'I'-'0'
     je .yggdrasilCheck
+    cmp eax,'J'-'0'
+    je .fullExportCheck
+    cmp eax,'K'-'0'
+    je .launcherImportCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -224,8 +228,8 @@ start:
 .modNewName db 'upgraded-mod.jar',0
 .modNewUrl db 'https://cdn.modrinth.com/data/test/versions/2/upgraded-mod.jar',0
 .themeVersionCheck:
-    ; Verify launcher version 1.1.0 and all 6 themes (Light+Dark ThemeApply + INI roundtrip).
-    invoke lstrcmpA,eLauncherVersion,.ver110A
+    ; Verify launcher version 1.2.0 and all 6 themes (Light+Dark ThemeApply + INI roundtrip).
+    invoke lstrcmpA,eLauncherVersion,.ver120A
     test eax,eax
     jnz .failure
     invoke lstrcpyW,iniPath,peDestW
@@ -298,7 +302,7 @@ start:
     jnz .failure
     mov [busy],0
     jmp .success
-.ver110A db '1.1.0',0
+.ver120A db '1.2.0',0
 .badStyleW du '99',0
 .busyStatusW du 'Downloading...',0
 .extraModsSkipCheck:
@@ -660,6 +664,100 @@ start:
 .yggBadSha db '0000000000000000000000000000000000000000000000000000000000000000',0
 .yggGoodSha db 'GOOD_INJ_SHA256_PLACEHOLDER_000000000000000000000000000000000000',0
 .yggFakeJavaW du '\javaw.exe',0
+.fullExportCheck:
+    ; Mode J: Export Complete Package with Launcher (peFormat = 5)
+    mov [peFormat],5
+    mov [peIncludeMods],1
+    mov [peIncludeConfig],1
+    mov [peIncludeResources],1
+    mov [peIncludeSaves],1
+    mov [peIncludeServers],1
+    mov [memoryMb],4096
+    invoke lstrcpyA,peVersionA,.fullExpVer
+    invoke lstrcpyA,peNameA,.fullExpName
+    invoke lstrcpyA,peVersionLabelA,.fullExpVerLbl
+    invoke lstrcpyA,peAuthorA,.fullExpAuthor
+    stdcall PackExportInspect,peRootW,peVersionA,1
+    test eax,eax
+    jz .jFail1
+    stdcall PeMakeManifest
+    test eax,eax
+    jz .jFail2
+    stdcall PeDestination
+    test eax,eax
+    jz .jFail3
+    stdcall PackExportBuild
+    test eax,eax
+    jz .jFail4
+    jmp .success
+.jFail1: invoke ExitProcess,221
+.jFail2: invoke ExitProcess,222
+.jFail3: invoke ExitProcess,223
+.jFail4: invoke ExitProcess,224
+.fullExpVer db '1.20.1-fabric',0
+.fullExpName db 'MyFullPack',0
+.fullExpVerLbl db '1.2.0',0
+.fullExpAuthor db 'Tester',0
+.launcherImportCheck:
+    ; Mode K: Scan Prism root (in peDestW) + scan & import PCL root (in peRootW)
+    ; 1. Scan Prism root
+    stdcall LiScanRoot,peDestW
+    test eax,eax
+    jz .liFail201
+    cmp [liDetectedKind],LI_TYPE_PRISM
+    jne .liFail202
+    cmp [liCount],2
+    jne .liFail203
+    ; 2. Scan PCL root (peRootW = <work>\pcl-root) and import into packRoot = <work>\imported-inst
+    invoke lstrcpyW,packRoot,peRootW
+    invoke lstrcatW,packRoot,.liOutSubW
+    stdcall LiScanRoot,peRootW
+    test eax,eax
+    jz .liFail204
+    cmp [liDetectedKind],LI_TYPE_PCL
+    jne .liFail205
+    cmp [liCount],1
+    jne .liFail206
+    cmp dword [liItems+LI_LOADER_KIND],2
+    jne .liFail207
+    cmp dword [liItems+LI_ISOLATED],1
+    jne .liFail208
+    invoke lstrcmpA,liItems+LI_BASE_A,.id
+    test eax,eax
+    jnz .liFail209
+    stdcall LiImportIndex,0,.liTargetNameW
+    test eax,eax
+    jz .liFail210
+    ; 3. Also scan & import the extracted standalone bundle (<work>\pcl-root\..\extracted-bundle)
+    invoke GetEnvironmentVariableW,.version,pePathW,2048
+    stdcall LiScanRoot,pePathW
+    test eax,eax
+    jz .liFail211
+    cmp [liDetectedKind],LI_TYPE_PCL
+    jne .liFail212
+    cmp [liCount],1
+    jne .liFail213
+    stdcall LiImportIndex,0,.liBundleNameW
+    test eax,eax
+    jz .liFail214
+    jmp .success
+.liFail201: invoke ExitProcess,201
+.liFail202: invoke ExitProcess,202
+.liFail203: invoke ExitProcess,203
+.liFail204: invoke ExitProcess,204
+.liFail205: invoke ExitProcess,205
+.liFail206: invoke ExitProcess,206
+.liFail207: invoke ExitProcess,207
+.liFail208: invoke ExitProcess,208
+.liFail209: invoke ExitProcess,209
+.liFail210: invoke ExitProcess,210
+.liFail211: invoke ExitProcess,211
+.liFail212: invoke ExitProcess,212
+.liFail213: invoke ExitProcess,213
+.liFail214: invoke ExitProcess,214
+.liOutSubW du '\..\imported-inst',0
+.liTargetNameW du 'TFG-Imported',0
+.liBundleNameW du 'Bundle-Imported',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -1174,10 +1272,10 @@ def run_tests(work):
         assert "curseApiKey" not in txt, src_file.name
     assert not (ROOT / "src/curseforge.inc").exists()
 
-    # 15. Verify launcher version 1.1.0 and all 6 themes (Light+Dark + INI roundtrip + fallback).
+    # 15. Verify launcher version 1.2.0 and all 6 themes (Light+Dark + INI roundtrip + fallback).
     worker("F", work / "theme-test.ini")
-    assert 'version="1.1.0.0"' in (ROOT / "src/app.manifest").read_text(encoding="utf-8")
-    assert "'FileVersion','1.1.0'" in (ROOT / "src/main.asm").read_text(encoding="utf-8")
+    assert 'version="1.2.0.0"' in (ROOT / "src/app.manifest").read_text(encoding="utf-8")
+    assert "'FileVersion','1.2.0'" in (ROOT / "src/main.asm").read_text(encoding="utf-8")
 
     # 16. Verify root extra-mods hash lookup, overrides/ bundled mod rescue, skip-missing-mods & missing-mods.txt.
     ex_root = work / "extra-skip-test"
@@ -1369,6 +1467,183 @@ def run_tests(work):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+    # 19. Export Complete Package with Launcher (peFormat = 5) and verify standalone ZIP contents.
+    fe_root = work / "full-export-src"
+    ver_id = "1.20.1-fabric"
+    (fe_root / "versions" / ver_id).mkdir(parents=True)
+    (fe_root / "versions" / ver_id / f"{ver_id}.jar").write_bytes(b"PK\x03\x04client-jar")
+    lib1 = b"PK\x03\x04lib1-payload"
+    lib2 = b"PK\x03\x04lib2-payload"
+    (fe_root / "libraries/com/example/lib1/1.0").mkdir(parents=True)
+    (fe_root / "libraries/com/example/lib1/1.0/lib1-1.0.jar").write_bytes(lib1)
+    (fe_root / "libraries/com/example/lib2/2.0").mkdir(parents=True)
+    (fe_root / "libraries/com/example/lib2/2.0/lib2-2.0.jar").write_bytes(lib2)
+    h1 = hashlib.sha1(b"asset-one").hexdigest()
+    h2 = hashlib.sha1(b"asset-two").hexdigest()
+    (fe_root / "assets/indexes").mkdir(parents=True)
+    (fe_root / "assets/indexes/1.20.json").write_text(json.dumps({
+        "objects": {
+            "a.ogg": {"hash": h1, "size": 9},
+            "a_dup.ogg": {"hash": h1, "size": 9},  # duplicate hash must deduplicate cleanly!
+            "b.ogg": {"hash": h2, "size": 9},
+        }
+    }))
+    (fe_root / "assets/objects" / h1[:2]).mkdir(parents=True)
+    (fe_root / "assets/objects" / h1[:2] / h1).write_bytes(b"asset-one")
+    (fe_root / "assets/objects" / h2[:2]).mkdir(parents=True)
+    (fe_root / "assets/objects" / h2[:2] / h2).write_bytes(b"asset-two")
+    (fe_root / "versions" / ver_id / f"{ver_id}.json").write_text(json.dumps({
+        "id": ver_id, "type": "release", "offsetNormalized": True, "offsetBase": "1.20.1",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "assetIndex": {"id": "1.20"},
+        "arguments": {"jvm": ["-cp", "${classpath}"], "game": ["--version", "${version_name}"]},
+        "libraries": [
+            {"name": "net.fabricmc:fabric-loader:0.16.5",
+             "downloads": {"artifact": {"path": "com/example/lib1/1.0/lib1-1.0.jar", "sha1": hashlib.sha1(lib1).hexdigest()}}},
+            {"name": "com.example:lib2:2.0",
+             "downloads": {"artifact": {"path": "com/example/lib2/2.0/lib2-2.0.jar", "sha1": hashlib.sha1(lib2).hexdigest()}}},
+        ],
+    }))
+    (fe_root / "mods").mkdir()
+    (fe_root / "mods/cool-mod.jar").write_bytes(b"PK\x03\x04cool-mod")
+    (fe_root / "config").mkdir()
+    (fe_root / "config/cool.toml").write_bytes(b"enabled = true\n")
+    (fe_root / "resourcepacks").mkdir()
+    (fe_root / "resourcepacks/pack.zip").write_bytes(b"PK\x03\x04rp")
+    (fe_root / "saves/MyWorld").mkdir(parents=True)
+    (fe_root / "saves/MyWorld/level.dat").write_bytes(b"world-data")
+    (fe_root / "servers.dat").write_bytes(b"servers-nbt")
+    # Sensitive/private files that MUST NOT leak into exported bundle
+    (fe_root / "offset.account").write_bytes(b"secret-ms")
+    (fe_root / "offset.yggdrasil").write_bytes(b"secret-ygg")
+    (fe_root / "accounts.json").write_bytes(b"secret-acct")
+    (fe_root / "logs").mkdir()
+    (fe_root / "logs/latest.log").write_bytes(b"debug-log")
+    bundle_zip = work / "MyFullPack-full.zip"
+    worker("J", bundle_zip, root=fe_root)
+    with ZipFile(bundle_zip) as bz:
+        assert bz.testzip() is None
+        names = set(bz.namelist())
+        assert "OFFSET.exe" in names
+        assert bz.read("OFFSET.exe") == exe.read_bytes()
+        assert "offset.ini" in names
+        ini_txt = bz.read("offset.ini").decode("utf-16")
+        assert f"Version={ver_id}" in ini_txt
+        assert "Online=0" in ini_txt
+        assert "GameDirectory=" not in ini_txt
+        assert "Java=" not in ini_txt
+        exp_meta = json.loads(bz.read("offset-export.json").decode("utf-8"))
+        assert exp_meta["bundle"] == "standalone"
+        assert f".minecraft/versions/{ver_id}/{ver_id}.json" in names
+        assert f".minecraft/versions/{ver_id}/{ver_id}.jar" in names
+        assert ".minecraft/libraries/com/example/lib1/1.0/lib1-1.0.jar" in names
+        assert ".minecraft/libraries/com/example/lib2/2.0/lib2-2.0.jar" in names
+        assert ".minecraft/assets/indexes/1.20.json" in names
+        assert f".minecraft/assets/objects/{h1[:2]}/{h1}" in names
+        assert f".minecraft/assets/objects/{h2[:2]}/{h2}" in names
+        assert ".minecraft/mods/cool-mod.jar" in names
+        assert ".minecraft/config/cool.toml" in names
+        assert ".minecraft/resourcepacks/pack.zip" in names
+        assert ".minecraft/saves/MyWorld/level.dat" in names
+        assert ".minecraft/servers.dat" in names
+        for leaked in ("offset.account", "offset.yggdrasil", "accounts.json", "latest.log"):
+            assert all(leaked not in n.lower() for n in names), leaked
+
+    # 20. Import Complete Package from existing Prism root, PCL root (Chinese/space version dir),
+    # and extracted standalone bundle root (roundtrip!).
+    prism_root = work / "prism-root"
+    p_inst1 = prism_root / "instances/CreatePack"
+    (p_inst1 / ".minecraft/mods").mkdir(parents=True)
+    (p_inst1 / ".minecraft/mods/create.jar").write_bytes(b"PK\x03\x04create")
+    (p_inst1 / "mmc-pack.json").write_text(json.dumps({
+        "formatVersion": 1,
+        "components": [
+            {"uid": "net.minecraft", "version": "1.20.1"},
+            {"uid": "net.minecraftforge", "version": "1.20.1-47.4.13"},
+            {"uid": "net.fabricmc.fabric-loader", "version": "0.15.0", "disabled": True},
+        ],
+    }))
+    (p_inst1 / "instance.cfg").write_text('[General]\nname="机械动力整合包"\n', encoding="utf-8")
+    p_inst2 = prism_root / "instances/VanillaPlay"
+    (p_inst2 / "minecraft/saves").mkdir(parents=True)
+    (p_inst2 / "mmc-pack.json").write_text(json.dumps({
+        "formatVersion": 1,
+        "components": [{"uid": "net.minecraft", "cachedVersion": "1.21.1"}],
+    }))
+
+    pcl_root = work / "pcl-root"
+    pcl_ver_name = "群峦格雷 1.20.1"
+    pcl_vdir = pcl_root / ".minecraft/versions" / pcl_ver_name
+    (pcl_vdir / "mods").mkdir(parents=True)
+    (pcl_vdir / "config").mkdir()
+    (pcl_vdir / "saves/W1").mkdir(parents=True)
+    (pcl_vdir / "PCL").mkdir()
+    (pcl_vdir / "mods/tfg.jar").write_bytes(b"PK\x03\x04tfg")
+    (pcl_vdir / "config/tfg.cfg").write_bytes(b"tfg=1")
+    (pcl_vdir / "saves/W1/level.dat").write_bytes(b"tfg-world")
+    (pcl_vdir / "PCL/Setup.ini").write_bytes(b"pcl-private")
+    (pcl_vdir / "offset.yggdrasil").write_bytes(b"ygg-secret")
+    (pcl_vdir / f"{pcl_ver_name}.jar").write_bytes(b"PK\x03\x04pcl-client")
+    (pcl_root / ".minecraft/libraries/com/example/lib1/1.0").mkdir(parents=True)
+    (pcl_root / ".minecraft/libraries/com/example/lib1/1.0/lib1-1.0.jar").write_bytes(lib1)
+    (pcl_root / ".minecraft/assets/indexes").mkdir(parents=True)
+    (pcl_root / ".minecraft/assets/indexes/1.20.json").write_text(json.dumps({
+        "objects": {"a.ogg": {"hash": h1, "size": 9}}
+    }))
+    (pcl_root / ".minecraft/assets/objects" / h1[:2]).mkdir(parents=True)
+    (pcl_root / ".minecraft/assets/objects" / h1[:2] / h1).write_bytes(b"asset-one")
+    (pcl_vdir / f"{pcl_ver_name}.json").write_text(json.dumps({
+        "id": pcl_ver_name,
+        "patches": [
+            {"id": "game", "version": "1.20.1"},
+            {"id": "forge", "version": "47.4.13"},
+        ],
+        "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "assetIndex": {"id": "1.20"},
+        "arguments": {"jvm": ["-cp", "${classpath}"], "game": ["--version", "${version_name}"]},
+        "libraries": [
+            {"name": "net.minecraftforge:forge:1.20.1-47.4.13",
+             "downloads": {"artifact": {"path": "com/example/lib1/1.0/lib1-1.0.jar", "sha1": hashlib.sha1(lib1).hexdigest()}}},
+        ],
+    }), encoding="utf-8")
+
+    extracted_bundle = work / "extracted-bundle"
+    with ZipFile(bundle_zip) as bz:
+        bz.extractall(extracted_bundle)
+
+    res_k = subprocess.run([exe], cwd=work, timeout=120, env=dict(
+        os.environ,
+        PACK_TEST_ARCHIVE=str(prism_root),
+        PACK_TEST_MODE="K",
+        PACK_TEST_ROOT=str(pcl_root),
+        PACK_TEST_VERSION=str(extracted_bundle),
+    ))
+    assert res_k.returncode == 0, ("K", res_k.returncode)
+    checks += 1
+    tfg_out = work / "imported-inst/TFG-Imported"
+    tfg_marker = json.loads((tfg_out / ".offset-pack.json").read_text(encoding="utf-8"))
+    assert tfg_marker["complete"] is True
+    assert tfg_marker["name"] == pcl_ver_name
+    safe_vid = tfg_marker["version"]
+    tfg_json = json.loads((tfg_out / "versions" / safe_vid / f"{safe_vid}.json").read_text(encoding="utf-8"))
+    assert tfg_json["id"] == safe_vid
+    assert (tfg_out / "versions" / safe_vid / f"{safe_vid}.jar").read_bytes() == b"PK\x03\x04pcl-client"
+    assert (tfg_out / "libraries/com/example/lib1/1.0/lib1-1.0.jar").read_bytes() == lib1
+    assert (tfg_out / "assets/objects" / h1[:2] / h1).read_bytes() == b"asset-one"
+    assert (tfg_out / "mods/tfg.jar").read_bytes() == b"PK\x03\x04tfg"
+    assert (tfg_out / "config/tfg.cfg").read_bytes() == b"tfg=1"
+    assert (tfg_out / "saves/W1/level.dat").read_bytes() == b"tfg-world"
+    assert not (tfg_out / "PCL").exists()
+    assert not (tfg_out / "offset.yggdrasil").exists()
+
+    bun_out = work / "imported-inst/Bundle-Imported"
+    bun_marker = json.loads((bun_out / ".offset-pack.json").read_text(encoding="utf-8"))
+    assert bun_marker["complete"] is True
+    assert bun_marker["version"] == ver_id
+    assert (bun_out / "mods/cool-mod.jar").read_bytes() == b"PK\x03\x04cool-mod"
+    assert (bun_out / "libraries/com/example/lib2/2.0/lib2-2.0.jar").read_bytes() == lib2
+    assert (bun_out / "assets/objects" / h2[:2] / h2).read_bytes() == b"asset-two"
 
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 

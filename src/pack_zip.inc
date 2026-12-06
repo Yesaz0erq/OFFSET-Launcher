@@ -44,6 +44,7 @@ pkZipPool      dd 0
 pkZipPoolCap   dd 0
 pkZipPoolUsed  dd 0
 pkZipTotalHi   dd 0
+pkLastZipCount dd 0
 pzMacOsx       du '__MACOSX',0
 pzDsStore      du '.DS_Store',0
 pzOrder        db 16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15
@@ -471,6 +472,7 @@ proc PkReadZip uses ebx esi edi,path
   z64Buf      rb 56
   result      dd ?
  endl
+ mov [pkLastZipCount],0
  stdcall PzFreeZip
  mov [hFile],-1
  mov [tailBuf],0
@@ -911,6 +913,8 @@ proc PkReadZip uses ebx esi edi,path
  inc [idx]
  jmp .entryLoop
 .allParsed:
+ mov eax,[pkZipCount]
+ mov [pkLastZipCount],eax
  cmp [pkZipCount],0
  je .done
  stdcall PkDetectArchive

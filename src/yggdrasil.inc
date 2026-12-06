@@ -24,7 +24,7 @@ yggInjectorReady  dd 0
 yggCacheSerial    dd 0
 yggSwitchTarget   dd -1
 
-yggAgentW         du 'OFFSET/1.1.0',0
+yggAgentW         du 'OFFSET/1.2.0',0
 yggGetW           du 'GET',0
 yggPostW          du 'POST',0
 yggJsonHeaderW    du 'Content-Type: application/json; charset=utf-8',13,10,'Accept: application/json',13,10,0

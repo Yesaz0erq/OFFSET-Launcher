@@ -90,6 +90,7 @@ peSkipSession du 'session.json',0
 peSkipCf du 'offset.cfkey',0
 peSkipAccount du 'offset.account',0
 peSkipAccountNew du 'offset.account.new',0
+peSkipYgg du 'offset.yggdrasil',0
 peSkipSingleToken du 'token.json',0
 peSkipTokenText du 'token.txt',0
 peSkipAccess du 'accesstoken.json',0
@@ -98,7 +99,7 @@ peSkipEnv du '.env',0
 peSkipUserCache du 'usercache.json',0
 peSkipNames dd peSkipLogs,peSkipCrash,peSkipCache,peSkipCaches,peSkipDotCache,peSkipVersions,peSkipAssets,peSkipLibraries,peSkipScreenshots,peSkipDownloads,peSkipFabric,peSkipForge,peSkipQuilt,peSkipAccounts,peSkipLauncherAccounts,peSkipTokens,peSkipAuth,peSkipCredentials,peSkipSession,peSkipCf
  dd peSkipSingleToken,peSkipTokenText,peSkipAccess,peSkipRefresh,peSkipEnv,peSkipUserCache
- dd peSkipAccount,peSkipAccountNew
+ dd peSkipAccount,peSkipAccountNew,peSkipYgg
 peSkipNamesEnd:
 peKeyLibraries db 'libraries',0
 peKeyName db 'name',0
@@ -138,9 +139,22 @@ peMmcComponentEnd db '"}',0
 peMmcEnd db ']}',0
 peCfgStart db '[General]',10,'InstanceType=OneSix',10,'name=',0
 peMetaStart db '{"formatVersion":1,"generator":"OFFSET","name":',0
+peMetaFullStart db '{"formatVersion":1,"generator":"OFFSET","bundle":"standalone","name":',0
 peMetaVersion db ',"version":',0
 peMetaAuthor db ',"author":',0
 peMetaEnd db '}',0
+peBundleExeA db 'OFFSET.exe',0
+peBundleIniA db 'offset.ini',0
+peBundleVerPreA db '.minecraft/versions/',0
+peBundleLibPreA db '.minecraft/libraries/',0
+peBundleIdxPreA db '.minecraft/assets/indexes/',0
+peBundleObjPreA db '.minecraft/assets/objects/',0
+peBundleJsonA db '.json',0
+peBundleJarA db '.jar',0
+peObjSubW du '\assets\objects',0
+peBundleIniFmtW du '[Launcher]',13,10,'Version=%s',13,10,'MemoryMiB=%u',13,10,'Online=0',13,10,0
+peMsgBundle db '正在打包启动器、游戏核心、依赖库与资源…',0
+peBundleIniBytes dd 0
 peMrLoaderKeys dd peMrFabric,peMrForge,peMrNeo,peMrQuilt
 peMrFabric db '","fabric-loader":"',0
 peMrForge db '","forge":"',0
@@ -187,6 +201,8 @@ peCompanionA rb 8192
 peQuotedName rb 1024
 peQuotedVersion rb 512
 peQuotedAuthor rb 1024
+peSelfExeW rw 1024
+peBundleIniW rw 512
 
 
 section '.pexpc' code readable executable
@@ -256,11 +272,26 @@ proc PeSkipName uses ebx esi edi,nameW
  lodsw
  or ax,20h
  test ah,ah
+ jnz .yggCheck
+ cmp al,[edi]
+ jne .yggCheck
+ inc edi
+ loop .accountPrefix
+ cmp word [esi],'.'
+ je .skip
+.yggCheck:
+ mov esi,[nameW]
+ mov edi,.yggPrefix
+ mov ecx,16
+.yggLoop:
+ lodsw
+ or ax,20h
+ test ah,ah
  jnz .knownNames
  cmp al,[edi]
  jne .knownNames
  inc edi
- loop .accountPrefix
+ loop .yggLoop
  cmp word [esi],'.'
  je .skip
 .knownNames:
@@ -307,6 +338,7 @@ proc PeSkipName uses ebx esi edi,nameW
 .log du '.log',0
 .logGz du '.log.gz',0
 .account db 'offset.account',0
+.yggPrefix db 'offset.yggdrasil',0
 endp
 
 proc PeLoadProfile uses ebx esi edi
@@ -774,7 +806,7 @@ proc PeBuildHeader uses ebx esi edi
  jz .bad
  cmp [peFormat],1
  jb .bad
- cmp [peFormat],4
+ cmp [peFormat],5
  ja .bad
  stdcall PeQuote,peNameA,peQuotedName,1024
  test eax,eax
@@ -785,7 +817,12 @@ proc PeBuildHeader uses ebx esi edi
  stdcall PeQuote,peAuthorA,peQuotedAuthor,1024
  test eax,eax
  jz .bad
- invoke lstrcpyA,peMetaA,peMetaStart
+ mov eax,peMetaStart
+ cmp [peFormat],5
+ jne @f
+ mov eax,peMetaFullStart
+@@:
+ invoke lstrcpyA,peMetaA,eax
  stdcall ModAppend,peMetaA,2048,peQuotedName
  stdcall ModAppend,peMetaA,2048,peMetaVersion
  stdcall ModAppend,peMetaA,2048,peQuotedVersion
@@ -797,6 +834,8 @@ proc PeBuildHeader uses ebx esi edi
  invoke lstrlenA,peMetaA
  mov [peMetaBytes],eax
  mov [peListCount],0
+ cmp [peFormat],5
+ je .standalone
  cmp [peFormat],4
  je .mcbbs
  cmp [peFormat],2
@@ -906,8 +945,333 @@ proc PeBuildHeader uses ebx esi edi
  mov [peManifestBytes],eax
  mov eax,1
  ret
+.standalone:
+ ; Build portable UTF-16LE offset.ini (BOM + Version + MemoryMiB + Online=0; no personal paths/tokens).
+ mov word [peBundleIniW],0FEFFh
+ invoke MultiByteToWideChar,65001,8,peVersionA,-1,peComponentW,128
+ test eax,eax
+ jz .bad
+ mov eax,dword [peProfile+VS_MEMORY]
+ test eax,eax
+ jnz @f
+ mov eax,[memoryMb]
+@@:
+ cmp eax,512
+ jae @f
+ mov eax,4096
+@@:
+ cinvoke wsprintfW,peBundleIniW+2,peBundleIniFmtW,peComponentW,eax
+ invoke lstrlenW,peBundleIniW+2
+ inc eax ; include leading BOM word
+ shl eax,1
+ mov [peBundleIniBytes],eax
+ mov [peManifestBytes],0
+ mov eax,1
+ ret
 .bad:
  xor eax,eax
+ ret
+endp
+
+; Helper: add one file from peRootW + subDirW + relA into ZIP under zipPreA + relA (deduplicated).
+proc PeBundleAddRel uses ebx esi edi,relA,subDirW,zipPreA
+ locals
+  relW rw 512
+  srcW rw 1024
+  zipA rb 512
+ endl
+ stdcall PSafePath,[relA]
+ test eax,eax
+ jz .ok
+ invoke lstrcpyA,addr zipA,[zipPreA]
+ stdcall ModAppend,addr zipA,512,[relA]
+ test eax,eax
+ jz .ok
+ stdcall ExZipHasEntry,addr zipA
+ test eax,eax
+ jnz .ok
+ invoke MultiByteToWideChar,65001,8,[relA],-1,addr relW,512
+ test eax,eax
+ jz .ok
+ lea esi,[relW]
+.slash:
+ mov ax,[esi]
+ test ax,ax
+ jz .build
+ cmp ax,'/'
+ jne @f
+ mov word [esi],92
+@@:
+ add esi,2
+ jmp .slash
+.build:
+ invoke lstrcpyW,addr srcW,peProfile+VS_ROOT
+ invoke lstrcatW,addr srcW,[subDirW]
+ invoke lstrcatW,addr srcW,peSlashW
+ invoke lstrcatW,addr srcW,addr relW
+ stdcall PackUiRegularFile,addr srcW
+ test eax,eax
+ jz .ok
+ stdcall ExZipAddFile,addr zipA,addr srcW
+ ret
+.ok:
+ mov eax,1
+ ret
+endp
+
+; Bundle OFFSET.exe, portable offset.ini, version JSON+JAR, referenced libraries and assets.
+proc PeAddStandaloneBundle uses ebx esi edi
+ locals
+  verJsonW rw 1024
+  verJarW rw 1024
+  idxPathW rw 1024
+  verW rw 128
+  idxIdW rw 128
+  zipA rb 512
+  hashA rb 64
+  relA rb 128
+  text dd ?
+  ctx dd ?
+  root dd ?
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  lib dd ?
+  dls dd ?
+  cls dd ?
+  idxText dd ?
+  idxCtx dd ?
+  idxRoot dd ?
+  objs dd ?
+  objCnt dd ?
+  objIdx dd ?
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [idxText],0
+ mov [idxCtx],0
+ mov [ok],0
+ stdcall SetStatusA,peMsgBundle
+ ; 1. Add OFFSET.exe (current running launcher executable)
+ invoke GetModuleFileNameW,0,peSelfExeW,1024
+ test eax,eax
+ jz .done
+ cmp eax,1020
+ jae .done
+ stdcall ExZipAddFile,peBundleExeA,peSelfExeW
+ test eax,eax
+ jz .done
+ ; 2. Add portable offset.ini
+ stdcall ExZipAddMemory,peBundleIniA,peBundleIniW,[peBundleIniBytes]
+ test eax,eax
+ jz .done
+ ; 3. Add .minecraft/versions/<ver>/<ver>.json and .jar
+ invoke MultiByteToWideChar,65001,8,peVersionA,-1,addr verW,128
+ test eax,eax
+ jz .done
+ invoke lstrcpyW,addr verJsonW,peProfile+VS_PROFILE
+ invoke lstrcatW,addr verJsonW,peSlashW
+ invoke lstrcatW,addr verJsonW,addr verW
+ invoke lstrcpyW,addr verJarW,addr verJsonW
+ invoke lstrcatW,addr verJsonW,peJsonSuffix
+ invoke lstrcatW,addr verJarW,liJarExtW
+ invoke lstrcpyA,addr zipA,peBundleVerPreA
+ stdcall ModAppend,addr zipA,512,peVersionA
+ stdcall ModAppend,addr zipA,512,peSlashA
+ stdcall ModAppend,addr zipA,512,peVersionA
+ stdcall ModAppend,addr zipA,512,peBundleJsonA
+ test eax,eax
+ jz .done
+ stdcall ExZipAddFile,addr zipA,addr verJsonW
+ test eax,eax
+ jz .done
+ invoke lstrcpyA,addr zipA,peBundleVerPreA
+ stdcall ModAppend,addr zipA,512,peVersionA
+ stdcall ModAppend,addr zipA,512,peSlashA
+ stdcall ModAppend,addr zipA,512,peVersionA
+ stdcall ModAppend,addr zipA,512,peBundleJarA
+ test eax,eax
+ jz .done
+ stdcall PackUiRegularFile,addr verJarW
+ test eax,eax
+ jz .parseVer
+ stdcall ExZipAddFile,addr zipA,addr verJarW
+ test eax,eax
+ jz .done
+.parseVer:
+ ; 4. Parse version JSON and bundle referenced libraries
+ stdcall EReadFile,addr verJsonW
+ test eax,eax
+ jz .done
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ stdcall JsonGet,[ctx],[root],liKeyLibraries
+ test eax,eax
+ jz .bundleAssets
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ mov [cnt],eax
+ mov [idx],0
+.libLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .bundleAssets
+ cmp [engineCancel],0
+ jne .done
+ cmp [modCancel],0
+ jne .done
+ stdcall JsonAt,[ctx],[list],eax
+ mov [lib],eax
+ stdcall EAllowed,[ctx],eax
+ test eax,eax
+ jz .nextLib
+ stdcall JsonGet,[ctx],[lib],liKeyDownloads
+ mov [dls],eax
+ stdcall JsonGet,[ctx],eax,liKeyArtifact
+ test eax,eax
+ jz .tryMaven
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ stdcall JsonString,[ctx],eax,peTextA,1024
+ test eax,eax
+ jz .tryMaven
+ stdcall PeBundleAddRel,peTextA,liLibrariesW,peBundleLibPreA
+ test eax,eax
+ jz .done
+ jmp .chkCls
+.tryMaven:
+ stdcall JsonGet,[ctx],[lib],liKeyName
+ stdcall JsonString,[ctx],eax,pName,512
+ test eax,eax
+ jz .chkCls
+ stdcall PMavenParse,pName
+ test eax,eax
+ jz .chkCls
+ stdcall PMavenPath
+ test eax,eax
+ jz .chkCls
+ stdcall PeBundleAddRel,pRel,liLibrariesW,peBundleLibPreA
+ test eax,eax
+ jz .done
+.chkCls:
+ cmp [dls],0
+ je .nextLib
+ stdcall JsonGet,[ctx],[dls],liKeyClassifiers
+ test eax,eax
+ jz .nextLib
+ mov [cls],eax
+ stdcall JsonGet,[ctx],eax,liKeyNatWin
+ test eax,eax
+ jnz .addNat
+ stdcall JsonGet,[ctx],[cls],liKeyNatWin64
+ test eax,eax
+ jz .nextLib
+.addNat:
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ stdcall JsonString,[ctx],eax,peTextA,1024
+ test eax,eax
+ jz .nextLib
+ stdcall PeBundleAddRel,peTextA,liLibrariesW,peBundleLibPreA
+ test eax,eax
+ jz .done
+.nextLib:
+ inc [idx]
+ jmp .libLoop
+.bundleAssets:
+ ; 5. Bundle referenced asset index + objects
+ stdcall JsonGet,[ctx],[root],liKeyAssetIdx
+ test eax,eax
+ jz .doneOk
+ stdcall JsonGet,[ctx],eax,liKeyId
+ stdcall JsonString,[ctx],eax,peText2A,128
+ test eax,eax
+ jz .doneOk
+ invoke MultiByteToWideChar,65001,8,peText2A,-1,addr idxIdW,128
+ test eax,eax
+ jz .doneOk
+ invoke lstrcpyW,addr idxPathW,peProfile+VS_ROOT
+ invoke lstrcatW,addr idxPathW,liIndexesW
+ invoke lstrcatW,addr idxPathW,addr idxIdW
+ invoke lstrcatW,addr idxPathW,peJsonSuffix
+ stdcall PackUiRegularFile,addr idxPathW
+ test eax,eax
+ jz .doneOk
+ invoke lstrcpyA,addr zipA,peBundleIdxPreA
+ stdcall ModAppend,addr zipA,512,peText2A
+ stdcall ModAppend,addr zipA,512,peBundleJsonA
+ test eax,eax
+ jz .done
+ stdcall ExZipAddFile,addr zipA,addr idxPathW
+ test eax,eax
+ jz .done
+ stdcall EReadFile,addr idxPathW
+ test eax,eax
+ jz .doneOk
+ mov [idxText],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .doneOk
+ mov [idxCtx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .doneOk
+ mov [idxRoot],eax
+ stdcall JsonGet,[idxCtx],[idxRoot],liKeyObjects
+ test eax,eax
+ jz .doneOk
+ mov [objs],eax
+ stdcall JsonCount,[idxCtx],eax
+ mov [objCnt],eax
+ mov [objIdx],0
+.objLoop:
+ mov eax,[objIdx]
+ cmp eax,[objCnt]
+ jae .doneOk
+ cmp [engineCancel],0
+ jne .done
+ cmp [modCancel],0
+ jne .done
+ stdcall JsonValueAt,[idxCtx],[objs],eax
+ test eax,eax
+ jz .nextObj
+ stdcall JsonGet,[idxCtx],eax,liKeyHash
+ stdcall JsonString,[idxCtx],eax,addr hashA,64
+ cmp eax,40
+ jne .nextObj
+ mov al,byte [hashA]
+ mov byte [relA],al
+ mov al,byte [hashA+1]
+ mov byte [relA+1],al
+ mov byte [relA+2],'/'
+ lea eax,[relA+3]
+ invoke lstrcpyA,eax,addr hashA
+ stdcall PeBundleAddRel,addr relA,peObjSubW,peBundleObjPreA
+ test eax,eax
+ jz .done
+.nextObj:
+ inc [objIdx]
+ jmp .objLoop
+.doneOk:
+ mov [ok],1
+.done:
+ cmp [idxCtx],0
+ je @f
+ stdcall JsonFree,[idxCtx]
+@@:
+ stdcall FreeMem,[idxText]
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
  ret
 endp
 
@@ -1061,6 +1425,12 @@ proc PackExportBuild uses ebx esi edi
  stdcall ExZipAddMemory,peMetaName,peMetaA,[peMetaBytes]
  test eax,eax
  jz .failed
+ cmp [peFormat],5
+ jne .startPayload
+ stdcall PeAddStandaloneBundle
+ test eax,eax
+ jz .failed
+.startPayload:
  mov [index],0
 .file:
  mov eax,[index]
@@ -1074,7 +1444,10 @@ proc PackExportBuild uses ebx esi edi
  add ebx,peRecords
  mov eax,peOverridePrefix
  cmp [peFormat],3
+ je .useMcPrefix
+ cmp [peFormat],5
  jne .prefix
+.useMcPrefix:
  mov eax,peMmcPrefix
 .prefix:
  invoke lstrcpyA,peArchiveNameA,eax
@@ -1100,6 +1473,8 @@ proc PackExportBuild uses ebx esi edi
  inc [index]
  jmp .file
 .finish:
+ cmp [peFormat],5
+ je .finishZip
  cmp [peFormat],3
  je .manifest
  mov eax,[peManifestBytes]
@@ -1111,13 +1486,27 @@ proc PackExportBuild uses ebx esi edi
  stdcall ExZipAddMemory,dword [peManifestNames+eax*4-4],peManifestA,[peManifestBytes]
  test eax,eax
  jz .failed
+.finishZip:
  stdcall ExZipFinish
  test eax,eax
  jz .failed
+ cmp [peFormat],5
+ je .verifyStandalone
  ; Reopen the on-disk archive through the importer's normal preflight.
  stdcall PackInspect,peTempW
  test eax,eax
  jz .failed
+ jmp .publishExport
+.verifyStandalone:
+ ; Verify every entry in the written ZIP Central Directory + Local Headers cleanly.
+ stdcall PkReadZip,peTempW
+ mov ebx,[pkLastZipCount]
+ stdcall PzFreeZip
+ cmp ebx,[ezCount]
+ jne .failed
+ cmp ebx,3
+ jb .failed
+.publishExport:
  cmp [engineCancel],0
  jne .failed
  cmp [modCancel],0

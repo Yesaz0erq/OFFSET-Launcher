@@ -1,7 +1,7 @@
 ; Original OFFSET modpack installer. Pure native x86 assembly + ZIP64/Inflate.
 ; Installs into a private sibling stage, atomically publishes a new instance.
 PK_ZMAX = 65536
-PK_ARCHIVE_MAX = 1073741824
+PK_ARCHIVE_MAX = 07FFFF000h ; ~2 GiB ZIP32 safe ceiling (supports full bundles with assets & launcher)
 PK_ENTRY_MAX = 2147483647
 PK_FMAX = 4096
 PK_FPATH = 0
@@ -87,7 +87,7 @@ pkCfMirror db 'https://mod.mcimirror.top/curseforge/v1/mods/',0
 pkCfBatchModsMirror db 'https://mod.mcimirror.top/curseforge/v1/mods',0
 pkCfBatchFilesMirror db 'https://mod.mcimirror.top/curseforge/v1/mods/files',0
 pkMcimMethodPost du 'POST',0
-pkMcimPostHeaders du 'Content-Type: application/json',13,10,'Accept: application/json',13,10,'User-Agent: OFFSET/1.1.0 (native Minecraft launcher)',13,10,0
+pkMcimPostHeaders du 'Content-Type: application/json',13,10,'Accept: application/json',13,10,'User-Agent: OFFSET/1.2.0 (native Minecraft launcher)',13,10,0
 pkCfKData db 'data',0
 pkCfKId db 'id',0
 pkCfKGame db 'gameId',0

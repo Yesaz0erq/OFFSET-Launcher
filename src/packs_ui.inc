@@ -137,6 +137,7 @@ proc CreatePackControls uses esi
  mov [hPackImportFolder],eax
  mov [packUiControls+20],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,80,0
+ stdcall CreateLiControls
  stdcall CreatePackExportControls
  ret
 endp
@@ -147,6 +148,7 @@ proc HidePackControls uses esi
  inc esi
  cmp esi,7
  jb .loop
+ stdcall HideLiControls
  stdcall HidePackExportControls
  ret
 endp
@@ -157,6 +159,7 @@ proc EnablePackControls uses esi,enabled
  inc esi
  cmp esi,7
  jb .loop
+ stdcall EnableLiControls,[enabled]
  stdcall EnablePackExportControls,[enabled]
  ret
 endp
@@ -172,8 +175,10 @@ proc ShowPackControls
  invoke ShowWindow,[hPackFiles],SW_SHOW
  ret
 .local:
- cmp [packTab],3
+ cmp [packTab],4
  je .export
+ cmp [packTab],3
+ je .fullImport
  cmp [packTab],2
  je .import
  cmp [busy],0
@@ -187,6 +192,9 @@ proc ShowPackControls
  je .done
  invoke ShowWindow,[hPackImportFolder],SW_SHOW
 .done:
+ ret
+.fullImport:
+ stdcall ShowLiControls
  ret
 .export:
  stdcall ShowPackExportControls
@@ -738,6 +746,10 @@ proc PackWorker,param
  je .exportPreview
  cmp [packUiAction],7
  je .exportBuild
+ cmp [packUiAction],8
+ je .liScan
+ cmp [packUiAction],9
+ je .liImport
  cmp [packUiAction],4
  je .install
  cmp [packUiAction],3
@@ -773,6 +785,14 @@ proc PackWorker,param
  stdcall PackExportBuild
  mov [packUiResult],eax
  jmp .finish
+.liScan:
+ stdcall LiScanRoot,liUiRootW
+ mov [packUiResult],eax
+ jmp .finish
+.liImport:
+ stdcall LiImportIndex,[liUiSelIdx],liUiFolderW
+ mov [packUiResult],eax
+ jmp .finish
 .search:
  stdcall PackSearch
  jmp .finish
@@ -796,6 +816,8 @@ proc PackFinishUI uses ebx esi
  je .files
  cmp [packUiAction],5
  je .preview
+ cmp [packUiAction],8
+ jae .liFinish
  cmp [packUiAction],6
  jae .export
  cmp [packUiResult],1
@@ -838,6 +860,9 @@ proc PackFinishUI uses ebx esi
  jmp .reset
 .export:
  stdcall PackExportUiFinish
+ jmp .reset
+.liFinish:
+ stdcall LiUiFinish
  jmp .reset
 .projects:
  invoke SendMessageW,[hPackProjects],LB_RESETCONTENT,0,0
@@ -1087,6 +1112,7 @@ proc PackActivateSelected uses ebx esi
 endp
 proc PackCommand,wparam
  stdcall PackExportUiCommand,[wparam]
+ stdcall LiUiCommand,[wparam]
  cmp [currentPage],5
  jne .done
  cmp [busy],0
@@ -1140,12 +1166,18 @@ proc PaintPacks,dc
  mov [segLabels],sPackBrowse
  mov [segLabels+4],sVInstalledTab
  mov [segLabels+8],sPackImportTab
- mov [segLabels+12],sPackExportTab
- stdcall Segmented,252,124,450,42,4,2,segLabels,[packTab],[fBody]
+ mov [segLabels+12],sPackFullImportTab
+ mov [segLabels+16],sPackExportTab
+ stdcall Segmented,252,124,640,42,5,2,segLabels,[packTab],[fBody]
  mov eax,sPackImport
- cmp [packTab],3
+ cmp [packTab],4
  jne @f
  mov eax,sPackExportChoose
+ jmp .topButton
+@@:
+ cmp [packTab],3
+ jne @f
+ mov eax,sLiBrowseRoot
  jmp .topButton
 @@:
  cmp [packTab],2
@@ -1160,8 +1192,10 @@ proc PaintPacks,dc
  mov eax,sModCancel
 @@:
  stdcall Button,[dc],eax,916,124,172,42,0
- cmp [packTab],3
+ cmp [packTab],4
  je .export
+ cmp [packTab],3
+ je .fullImport
  cmp [packTab],2
  je .import
  cmp [packTab],0
@@ -1244,6 +1278,9 @@ proc PaintPacks,dc
  stdcall Button,[dc],sPackImportStart,252,620,220,42,1
  stdcall Button,[dc],sPackImportReset,492,620,172,42,0
  jmp .status
+.fullImport:
+ stdcall PaintLiImport,[dc]
+ jmp .status
 .export:
  stdcall PaintPackExport,[dc]
 .status:
@@ -1278,7 +1315,7 @@ proc ClickPacks uses ebx,x,y
  ja .busySearch
  cmp [x],252
  jb .done
- cmp [x],702
+ cmp [x],892
  jb .tabs
  cmp [x],916
  jb .done
@@ -1377,13 +1414,13 @@ end if
  jae .import
  cmp [x],252
  jb .done
- cmp [x],702
+ cmp [x],892
  jae .done
  mov eax,[x]
  sub eax,252
- imul eax,4
+ imul eax,5
  xor edx,edx
- mov ecx,450
+ mov ecx,640
  div ecx
  cmp eax,[packTab]
  je .done
@@ -1394,9 +1431,14 @@ end if
 .import:
  cmp [x],1088
  ja .done
- cmp [packTab],3
+ cmp [packTab],4
  je .exportChoose
+ cmp [packTab],3
+ je .liBrowse
  stdcall PackImportLocal
+ ret
+.liBrowse:
+ stdcall LiUiBrowse
  ret
 .exportChoose:
  stdcall PackExportUiChoose
@@ -1404,8 +1446,10 @@ end if
 .body:
  cmp [busy],0
  jne .done
- cmp [packTab],3
+ cmp [packTab],4
  je .exportBody
+ cmp [packTab],3
+ je .fullImportBody
  cmp [packTab],2
  je .importBody
  cmp [packTab],0
@@ -1579,6 +1623,9 @@ end if
 .importStart:
  stdcall PackImportStart
  ret
+.fullImportBody:
+ stdcall ClickLiImport,[x],[y]
+ ret
 .exportBody:
  stdcall ClickPackExport,[x],[y]
  ret
@@ -1588,4 +1635,5 @@ end if
  ret
 endp
 
+include 'launcher_import_ui.inc'
 include 'pack_export_ui.inc'

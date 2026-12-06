@@ -19,7 +19,7 @@ hYggProfiles dd 0
 accountUiYggPending dd 0
 accountUiYggAction dd 0
 accountUiUuidLabel du 'UUID',0
-accountUiYggSepW du '  ·  ',0
+accountUiYggSepW du '  ',00B7h,'  ',0
 accountUiPngFilter du 'PNG (*.png)',0,'*.png',0,0
 accountUiPngExt du 'png',0
 accountUiPngName du 'Minecraft-skin.png',0

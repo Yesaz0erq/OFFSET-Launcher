@@ -1,0 +1,2159 @@
+; OFFSET Launcher - native complete-package importer from existing Prism Launcher / MultiMC
+; and PCL / HMCL / .minecraft launcher root directories.
+; Copies versions, libraries, assets, mods, configs, saves, and resources read-only from the
+; source launcher without ever modifying the source launcher or copying credentials/tokens.
+
+LI_MAX           = 128
+LI_TYPE_PRISM    = 1
+LI_TYPE_PCL      = 2
+
+LI_TYPE          = 0      ; dd: 1=Prism/MultiMC, 2=PCL/.minecraft
+LI_LOADER_KIND   = 4      ; dd: 0=Vanilla, 1=Fabric, 2=Forge, 3=NeoForge, 4=Quilt
+LI_ISOLATED      = 8      ; dd: 1=isolated per-version data, 0=shared .minecraft data
+LI_NAME_A        = 12     ; rb 128 (UTF-8 display name)
+LI_BASE_A        = 140    ; rb 64  (MC version, e.g. 1.20.1)
+LI_LOADER_A      = 204    ; rb 64  (Loader version, e.g. 47.2.0)
+LI_INHERITS_A    = 268    ; rb 128 (optional inheritsFrom id)
+LI_SRC_DIR_W     = 396    ; rw 512 (1024 bytes: instance dir or version dir)
+LI_DATA_DIR_W    = 1420   ; rw 512 (1024 bytes: game data dir with mods/config/saves)
+LI_VER_LEAF_W    = 2444   ; rw 128 (256 bytes: folder leaf name)
+LI_STRIDE        = 2700
+
+section '.lid' data readable writeable
+liCount          dd 0
+liDetectedKind   dd 0
+liSelected       dd -1
+liResult         dd 0
+liCopiedFiles    dd 0
+liMissingLibs    dd 0
+liMissingAssets  dd 0
+
+liSlashW         du '\',0
+liWildW          du '\*',0
+liInstancesW     du '\instances',0
+liDotMcW         du '\.minecraft',0
+liAltMcW         du '\minecraft',0
+liVersionsW      du '\versions',0
+liLibrariesW     du '\libraries',0
+liAssetsW        du '\assets',0
+liIndexesW       du '\assets\indexes\',0
+liObjectsW       du '\assets\objects\',0
+liMmcJsonW       du '\mmc-pack.json',0
+liInstCfgW       du '\instance.cfg',0
+liPrismCfgW      du '\prismlauncher.cfg',0
+liMmcCfgW        du '\multimc.cfg',0
+liGameSubW       du '\game',0
+liModsSubW       du '\mods',0
+liConfigSubW     du '\config',0
+liSavesSubW      du '\saves',0
+liResSubW        du '\resourcepacks',0
+liShaderSubW     du '\shaderpacks',0
+liOptionsSubW    du '\options.txt',0
+liJsonExtW       du '.json',0
+liJarExtW        du '.jar',0
+liPclDirW        du 'PCL',0
+liHmclDirW       du 'HMCL',0
+liNativesDirW    du 'natives',0
+liRuntimeDirW    du 'runtime',0
+liLauncherProfW  du 'launcher_profiles.json',0
+liOffsetIniW     du 'offset.ini',0
+liOffsetExeW     du 'OFFSET.exe',0
+liExeExtW        du '.exe',0
+liBatExtW        du '.bat',0
+liCmdExtW        du '.cmd',0
+liPs1ExtW        du '.ps1',0
+liVbsExtW        du '.vbs',0
+liOffsetNatPreW  du 'offset-natives',0
+
+liKeyPatches     db 'patches',0
+liKeyClientVer   db 'clientVersion',0
+liKeyId          db 'id',0
+liKeyVersion     db 'version',0
+liKeyInherits    db 'inheritsFrom',0
+liKeyOffsetBase  db 'offsetBase',0
+liKeyArguments   db 'arguments',0
+liKeyJvm         db 'jvm',0
+liKeyGame        db 'game',0
+liKeyMain        db 'mainClass',0
+liKeyLibraries   db 'libraries',0
+liKeyDownloads   db 'downloads',0
+liKeyArtifact    db 'artifact',0
+liKeyClassifiers db 'classifiers',0
+liKeyPath        db 'path',0
+liKeyName        db 'name',0
+liKeyAssetIdx    db 'assetIndex',0
+liKeyObjects     db 'objects',0
+liKeyHash        db 'hash',0
+liKeyNatWin      db 'natives-windows',0
+liKeyNatWin64    db 'natives-windows-64',0
+liPatchGame      db 'game',0
+liPatchFabric    db 'fabric',0
+liPatchForge     db 'forge',0
+liPatchNeo       db 'neoforge',0
+liPatchQuilt     db 'quilt',0
+liCfgInstDir     db 'InstanceDir=',0
+liFallbackIdA    db 'imported-mc',0
+liImportedPreA   db 'mc-',0
+
+; Status messages (translated in strings.json)
+liMsgScanning    db 'Scanning launcher directory for versions and instances...',0
+liMsgBadRoot     db 'Enter or browse to a valid existing launcher root directory.',0
+liMsgNoneFound   db 'No Prism Launcher instances or PCL/.minecraft versions were found in this directory.',0
+liMsgFoundFmt    db 'Found %u importable versions/instances.',0
+liMsgImportStart db 'Importing complete version package...',0
+liMsgCopyLibs    db 'Copying version libraries and assets from source launcher...',0
+liMsgCopyData    db 'Copying mods, configs, resource packs and saves...',0
+liMsgImportDone  db 'Complete version package imported! Switch to Installed to launch.',0
+liMsgImportFail  db 'Failed to import version package. Source launcher was not modified.',0
+liMsgNeedSelect  db 'Select a version or instance from the list first.',0
+liMsgCancel      db 'Complete package import cancelled.',0
+
+align 4
+liScanRootW      rw 1024
+liCacheRootW     rw 1024
+liTargetDirW     rw 1024
+liStageDirW      rw 1024
+liTmpPathW       rw 2048
+liTmpPath2W      rw 2048
+liTmpPath3W      rw 2048
+liTmpA           rb 4096
+liTmp2A          rb 512
+liStatusBufA     rb 256
+liItems          rb LI_MAX * LI_STRIDE
+
+section '.lic' code readable executable
+ nop
+
+proc LiCancelled
+ cmp [engineCancel],0
+ jne .yes
+ cmp [modCancel],0
+ jne .yes
+ xor eax,eax
+ ret
+.yes:
+ mov eax,1
+ ret
+endp
+
+; Trim spaces/quotes, canonicalize via GetFullPathNameW, trim trailing '\', verify directory.
+proc LiCleanRoot uses ebx esi edi,srcW,dstW
+ locals
+  trimW rw 1024
+ endl
+ mov esi,[srcW]
+ test esi,esi
+ jz .bad
+.lead:
+ mov ax,[esi]
+ cmp ax,' '
+ je .skipL
+ cmp ax,9
+ je .skipL
+ cmp ax,'"'
+ je .skipL
+ jmp .copy
+.skipL:
+ add esi,2
+ jmp .lead
+.copy:
+ lea edi,[trimW]
+ mov ecx,1020
+.cp:
+ lodsw
+ test ax,ax
+ jz .endCp
+ dec ecx
+ jz .bad
+ stosw
+ jmp .cp
+.endCp:
+ mov word [edi],0
+.trail:
+ lea eax,[trimW]
+ cmp edi,eax
+ jbe .bad
+ mov ax,[edi-2]
+ cmp ax,' '
+ je .popT
+ cmp ax,9
+ je .popT
+ cmp ax,'"'
+ je .popT
+ jmp .canon
+.popT:
+ sub edi,2
+ mov word [edi],0
+ jmp .trail
+.canon:
+ invoke GetFullPathNameW,addr trimW,1024,[dstW],0
+ test eax,eax
+ jz .bad
+ cmp eax,950
+ jae .bad
+ mov edi,[dstW]
+.trimSlash:
+ cmp eax,3
+ jbe .checkDir
+ cmp word [edi+eax*2-2],92
+ jne .checkDir
+ dec eax
+ mov word [edi+eax*2],0
+ jmp .trimSlash
+.checkDir:
+ stdcall VsDirectoryChain,[dstW],0
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Extract parent directory of pathW into outW. Returns 1 if parent exists.
+proc LiParentDir uses esi edi,pathW,outW
+ invoke lstrcpyW,[outW],[pathW]
+ invoke lstrlenW,[outW]
+ cmp eax,3
+ jbe .bad
+ mov esi,[outW]
+ lea edi,[esi+eax*2]
+.back:
+ sub edi,2
+ cmp edi,esi
+ jbe .bad
+ cmp word [edi],92
+ jne .back
+ lea eax,[esi+4]
+ cmp edi,eax
+ jne .cut
+ cmp word [esi+2],':'
+ jne .cut
+ add edi,2
+.cut:
+ mov word [edi],0
+ mov eax,1
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Extract leaf folder name of pathW into outW (max 127 chars).
+proc LiLeafName uses esi edi,pathW,outW
+ mov esi,[pathW]
+ mov edi,esi
+.scan:
+ lodsw
+ test ax,ax
+ jz .done
+ cmp ax,92
+ je .mark
+ cmp ax,'/'
+ jne .scan
+.mark:
+ mov edi,esi
+ jmp .scan
+.done:
+ invoke lstrlenW,edi
+ test eax,eax
+ jz .bad
+ cmp eax,127
+ ja .bad
+ invoke lstrcpyW,[outW],edi
+ mov eax,1
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Check if dirW contains a regular file or directory with relW appended.
+proc LiHasSubDir,dirW,relW
+ local p[1024]:WORD
+ invoke lstrlenW,[dirW]
+ cmp eax,900
+ ja .no
+ invoke lstrcpyW,addr p,[dirW]
+ invoke lstrcatW,addr p,[relW]
+ stdcall PackUiDirectory,addr p
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+proc LiHasSubFile,dirW,relW
+ local p[1024]:WORD
+ invoke lstrlenW,[dirW]
+ cmp eax,900
+ ja .no
+ invoke lstrcpyW,addr p,[dirW]
+ invoke lstrcatW,addr p,[relW]
+ stdcall PackUiRegularFile,addr p
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+; Inspect one Prism / MultiMC instance folder containing mmc-pack.json.
+proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
+ locals
+  mmcPath rw 1024
+  cfgPath rw 1024
+  leafW rw 128
+  mmcText dd ?
+  cfgText dd ?
+  ctx dd ?
+  root dd ?
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  item dd ?
+  baseA rb 64
+  loaderA rb 64
+  loaderKind dd ?
+  rec dd ?
+  ok dd ?
+ endl
+ mov [mmcText],0
+ mov [cfgText],0
+ mov [ctx],0
+ mov [ok],0
+ cmp [liCount],LI_MAX
+ jae .done
+ invoke lstrlenW,[instDirW]
+ cmp eax,480
+ ja .done
+ invoke lstrcpyW,addr mmcPath,[instDirW]
+ invoke lstrcatW,addr mmcPath,liMmcJsonW
+ stdcall PackUiRegularFile,addr mmcPath
+ test eax,eax
+ jz .done
+ stdcall EReadFile,addr mmcPath
+ test eax,eax
+ jz .done
+ mov [mmcText],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ mov byte [baseA],0
+ mov byte [loaderA],0
+ mov [loaderKind],0
+ stdcall JsonGet,[ctx],[root],pkKeyComponents
+ test eax,eax
+ jz .done
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ test eax,eax
+ jz .done
+ cmp eax,64
+ jbe @f
+ mov eax,64
+@@:
+ mov [cnt],eax
+ mov [idx],0
+.compLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .compDone
+ stdcall JsonAt,[ctx],[list],eax
+ mov [item],eax
+ stdcall JsonGet,[ctx],eax,pkKeyDisabled
+ test eax,eax
+ jz .readUid
+ stdcall JsonBool,[ctx],eax
+ cmp eax,1
+ je .nextComp
+.readUid:
+ stdcall JsonGet,[ctx],[item],pkKeyUid
+ stdcall JsonString,[ctx],eax,liTmpA,512
+ test eax,eax
+ jz .nextComp
+ ; Read version (fallback cachedVersion) into liTmp2A
+ mov byte [liTmp2A],0
+ stdcall JsonGet,[ctx],[item],liKeyVersion
+ test eax,eax
+ jz .tryCached
+ stdcall JsonString,[ctx],eax,liTmp2A,128
+ test eax,eax
+ jnz .matchUid
+.tryCached:
+ stdcall JsonGet,[ctx],[item],pkKeyCachedVersion
+ test eax,eax
+ jz .nextComp
+ stdcall JsonString,[ctx],eax,liTmp2A,128
+ test eax,eax
+ jz .nextComp
+.matchUid:
+ invoke lstrcmpiA,liTmpA,pkUidMinecraft
+ test eax,eax
+ jnz .chkFab
+ invoke lstrcpyA,addr baseA,liTmp2A
+ jmp .nextComp
+.chkFab:
+ mov ebx,1
+ invoke lstrcmpiA,liTmpA,pkUidFabric
+ test eax,eax
+ jz .setLoader
+ mov ebx,2
+ invoke lstrcmpiA,liTmpA,pkUidForge
+ test eax,eax
+ jz .setLoader
+ mov ebx,3
+ invoke lstrcmpiA,liTmpA,pkUidNeo
+ test eax,eax
+ jz .setLoader
+ mov ebx,4
+ invoke lstrcmpiA,liTmpA,pkUidQuilt
+ test eax,eax
+ jnz .nextComp
+.setLoader:
+ cmp [loaderKind],0
+ jne .nextComp
+ mov [loaderKind],ebx
+ invoke lstrcpyA,addr loaderA,liTmp2A
+.nextComp:
+ inc [idx]
+ jmp .compLoop
+.compDone:
+ cmp byte [baseA],0
+ je .done
+ cmp [loaderKind],2
+ je .stripPre
+ cmp [loaderKind],3
+ jne .readName
+.stripPre:
+ stdcall PkStripForgePrefix,addr baseA,addr loaderA
+.readName:
+ stdcall LiLeafName,[instDirW],addr leafW
+ test eax,eax
+ jz .done
+ ; Optional instance.cfg name=
+ invoke WideCharToMultiByte,65001,0,addr leafW,-1,liTmpA,128,0,0
+ invoke lstrcpyW,addr cfgPath,[instDirW]
+ invoke lstrcatW,addr cfgPath,liInstCfgW
+ stdcall PackUiRegularFile,addr cfgPath
+ test eax,eax
+ jz .populate
+ stdcall EReadFile,addr cfgPath
+ test eax,eax
+ jz .populate
+ mov [cfgText],eax
+ stdcall PkReadCfg,eax
+ invoke lstrcmpA,packInstalledName,pkMmcDefaultName
+ test eax,eax
+ je .populate
+ invoke lstrcpyA,liTmpA,packInstalledName
+.populate:
+ mov eax,[liCount]
+ imul eax,LI_STRIDE
+ lea edi,[liItems+eax]
+ mov [rec],edi
+ mov dword [edi+LI_TYPE],LI_TYPE_PRISM
+ mov eax,[loaderKind]
+ mov dword [edi+LI_LOADER_KIND],eax
+ mov dword [edi+LI_ISOLATED],1
+ lea eax,[edi+LI_NAME_A]
+ invoke lstrcpyA,eax,liTmpA
+ lea eax,[edi+LI_BASE_A]
+ invoke lstrcpyA,eax,addr baseA
+ lea eax,[edi+LI_LOADER_A]
+ invoke lstrcpyA,eax,addr loaderA
+ mov byte [edi+LI_INHERITS_A],0
+ lea eax,[edi+LI_SRC_DIR_W]
+ invoke lstrcpyW,eax,[instDirW]
+ lea eax,[edi+LI_VER_LEAF_W]
+ invoke lstrcpyW,eax,addr leafW
+ ; Data dir: prefer .minecraft if exists, else minecraft if exists, else .minecraft
+ lea esi,[edi+LI_DATA_DIR_W]
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liDotMcW
+ stdcall PackUiDirectory,esi
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liAltMcW
+ stdcall PackUiDirectory,esi
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liDotMcW
+.dataReady:
+ cmp [cacheRootW],0
+ je @f
+ cmp word [liCacheRootW],0
+ jne @f
+ invoke lstrcpyW,liCacheRootW,[cacheRootW]
+@@:
+ inc [liCount]
+ mov [ok],1
+.done:
+ stdcall FreeMem,[cfgText]
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[mmcText]
+ mov eax,[ok]
+ ret
+endp
+
+; Scan a Prism instances directory for subfolders containing mmc-pack.json.
+proc LiScanPrismDir uses ebx esi edi,instRootW,cacheRootW
+ locals
+  find WIN32_FIND_DATAW
+  pattern rw 1024
+  child rw 1024
+  fh dd ?
+ endl
+ mov [fh],-1
+ invoke lstrlenW,[instRootW]
+ cmp eax,900
+ ja .done
+ invoke lstrcpyW,addr pattern,[instRootW]
+ invoke lstrcatW,addr pattern,liWildW
+ invoke FindFirstFileW,addr pattern,addr find
+ cmp eax,-1
+ je .done
+ mov [fh],eax
+.next:
+ stdcall LiCancelled
+ test eax,eax
+ jnz .close
+ test [find.dwFileAttributes],400h
+ jnz .adv
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .adv
+ cmp word [find.cFileName],'.'
+ je .adv
+ invoke lstrlenW,[instRootW]
+ mov ebx,eax
+ invoke lstrlenW,addr find.cFileName
+ add eax,ebx
+ cmp eax,470
+ ja .adv
+ invoke lstrcpyW,addr child,[instRootW]
+ invoke lstrcatW,addr child,liSlashW
+ invoke lstrcatW,addr child,addr find.cFileName
+ stdcall LiInspectPrismInstance,addr child,[cacheRootW]
+.adv:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .next
+.close:
+ invoke FindClose,[fh]
+.done:
+ mov eax,[liCount]
+ ret
+endp
+
+; Inspect one PCL / HMCL / .minecraft version folder (<verDirW>\<leafW>.json).
+proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
+ locals
+  jsonPath rw 1024
+  text dd ?
+  ctx dd ?
+  root dd ?
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  item dd ?
+  baseA rb 64
+  loaderA rb 64
+  inheritsA rb 128
+  loaderKind dd ?
+  isolated dd ?
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [ok],0
+ cmp [liCount],LI_MAX
+ jae .done
+ invoke lstrlenW,[verDirW]
+ cmp eax,470
+ ja .done
+ invoke lstrcpyW,addr jsonPath,[verDirW]
+ invoke lstrcatW,addr jsonPath,liSlashW
+ invoke lstrcatW,addr jsonPath,[leafW]
+ invoke lstrcatW,addr jsonPath,liJsonExtW
+ stdcall PackUiRegularFile,addr jsonPath
+ test eax,eax
+ jz .done
+ stdcall EReadFile,addr jsonPath
+ test eax,eax
+ jz .done
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ cmp dword [eax],J_OBJ
+ jne .done
+ mov byte [baseA],0
+ mov byte [loaderA],0
+ mov byte [inheritsA],0
+ mov [loaderKind],0
+ ; 1. Check PCL2/HMCL "patches" array
+ stdcall JsonGet,[ctx],[root],liKeyPatches
+ test eax,eax
+ jz .checkInherits
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ cmp eax,64
+ jbe @f
+ mov eax,64
+@@:
+ mov [cnt],eax
+ mov [idx],0
+.patchLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .checkInherits
+ stdcall JsonAt,[ctx],[list],eax
+ mov [item],eax
+ stdcall JsonGet,[ctx],eax,liKeyId
+ stdcall JsonString,[ctx],eax,liTmpA,128
+ test eax,eax
+ jz .nextPatch
+ stdcall JsonGet,[ctx],[item],liKeyVersion
+ stdcall JsonString,[ctx],eax,liTmp2A,128
+ test eax,eax
+ jz .nextPatch
+ invoke lstrcmpiA,liTmpA,liPatchGame
+ test eax,eax
+ jnz .pFab
+ invoke lstrcpyA,addr baseA,liTmp2A
+ jmp .nextPatch
+.pFab:
+ mov ebx,1
+ invoke lstrcmpiA,liTmpA,liPatchFabric
+ test eax,eax
+ jz .pSet
+ mov ebx,2
+ invoke lstrcmpiA,liTmpA,liPatchForge
+ test eax,eax
+ jz .pSet
+ mov ebx,3
+ invoke lstrcmpiA,liTmpA,liPatchNeo
+ test eax,eax
+ jz .pSet
+ mov ebx,4
+ invoke lstrcmpiA,liTmpA,liPatchQuilt
+ test eax,eax
+ jnz .nextPatch
+.pSet:
+ cmp [loaderKind],0
+ jne .nextPatch
+ mov [loaderKind],ebx
+ invoke lstrcpyA,addr loaderA,liTmp2A
+.nextPatch:
+ inc [idx]
+ jmp .patchLoop
+.checkInherits:
+ stdcall JsonGet,[ctx],[root],liKeyInherits
+ test eax,eax
+ jz .checkOffsetBase
+ stdcall JsonString,[ctx],eax,addr inheritsA,128
+ test eax,eax
+ jz .checkOffsetBase
+ cmp byte [baseA],0
+ jne .checkOffsetBase
+ invoke lstrcpyA,addr baseA,addr inheritsA
+.checkOffsetBase:
+ cmp byte [baseA],0
+ jne .checkLibs
+ stdcall JsonGet,[ctx],[root],liKeyOffsetBase
+ test eax,eax
+ jz .checkClientVer
+ stdcall JsonString,[ctx],eax,addr baseA,64
+ test eax,eax
+ jnz .checkLibs
+.checkClientVer:
+ stdcall JsonGet,[ctx],[root],liKeyClientVer
+ test eax,eax
+ jz .checkLibs
+ stdcall JsonString,[ctx],eax,addr baseA,64
+.checkLibs:
+ cmp [loaderKind],0
+ jne .stripPrefix
+ ; Inspect libraries[] for Fabric/Forge/NeoForge/Quilt Maven coordinates
+ stdcall JsonGet,[ctx],[root],liKeyLibraries
+ test eax,eax
+ jz .fallbackBase
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ cmp eax,1024
+ jbe @f
+ mov eax,1024
+@@:
+ mov [cnt],eax
+ mov [idx],0
+.libLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .tryLcRead
+ stdcall JsonAt,[ctx],[list],eax
+ stdcall JsonGet,[ctx],eax,liKeyName
+ stdcall JsonString,[ctx],eax,liTmpA,512
+ test eax,eax
+ jz .nextLib
+ xor ebx,ebx
+.prefLoop:
+ cmp ebx,4
+ jae .nextLib
+ mov esi,[pePrefixes+ebx*4]
+ stdcall VsPrefix,liTmpA,esi
+ test eax,eax
+ jnz .foundLibLoader
+ inc ebx
+ jmp .prefLoop
+.foundLibLoader:
+ invoke lstrlenA,esi
+ lea esi,[liTmpA+eax]
+ lea edi,[loaderA]
+ xor ecx,ecx
+.cpVer:
+ lodsb
+ test al,al
+ jz .endVer
+ cmp al,':'
+ je .endVer
+ cmp ecx,62
+ jae .endVer
+ stosb
+ inc ecx
+ jmp .cpVer
+.endVer:
+ mov byte [edi],0
+ inc ebx
+ mov [loaderKind],ebx
+ jmp .stripPrefix
+.nextLib:
+ inc [idx]
+ jmp .libLoop
+.tryLcRead:
+ if defined OFFSET_LOADER_CHANGE
+ cmp byte [baseA],0
+ je .fallbackBase
+ ; Modern NeoForge stores its version in arguments.game --fml.neoForgeVersion
+ stdcall LcReadVersion,[ctx],addr baseA,addr loaderA,addr loaderKind
+ end if
+.stripPrefix:
+ cmp [loaderKind],2
+ je .doStrip
+ cmp [loaderKind],3
+ jne .fallbackBase
+.doStrip:
+ cmp byte [baseA],0
+ je .fallbackBase
+ stdcall PkStripForgePrefix,addr baseA,addr loaderA
+.fallbackBase:
+ cmp byte [baseA],0
+ jne .detectDataDir
+ stdcall JsonGet,[ctx],[root],liKeyId
+ stdcall JsonString,[ctx],eax,addr baseA,64
+.detectDataDir:
+ ; Determine whether this version has isolated game data or uses shared .minecraft root.
+ mov [isolated],1
+ invoke lstrcpyW,liTmpPathW,[verDirW]
+ invoke lstrcatW,liTmpPathW,liGameSubW
+ stdcall PackUiDirectory,liTmpPathW
+ test eax,eax
+ jnz .dataFound
+ ; Check standard PCL / HMCL version isolation directories inside verDirW
+ stdcall LiHasSubDir,[verDirW],liModsSubW
+ test eax,eax
+ jnz .useVerDir
+ stdcall LiHasSubDir,[verDirW],liConfigSubW
+ test eax,eax
+ jnz .useVerDir
+ stdcall LiHasSubDir,[verDirW],liSavesSubW
+ test eax,eax
+ jnz .useVerDir
+ stdcall LiHasSubDir,[verDirW],liResSubW
+ test eax,eax
+ jnz .useVerDir
+ stdcall LiHasSubDir,[verDirW],liShaderSubW
+ test eax,eax
+ jnz .useVerDir
+ stdcall LiHasSubFile,[verDirW],liOptionsSubW
+ test eax,eax
+ jnz .useVerDir
+ ; Not isolated: use shared mcRootW if provided
+ cmp [mcRootW],0
+ je .useVerDir
+ mov esi,[mcRootW]
+ cmp word [esi],0
+ je .useVerDir
+ mov [isolated],0
+ invoke lstrcpyW,liTmpPathW,[mcRootW]
+ jmp .dataFound
+.useVerDir:
+ invoke lstrcpyW,liTmpPathW,[verDirW]
+.dataFound:
+ mov eax,[liCount]
+ imul eax,LI_STRIDE
+ lea edi,[liItems+eax]
+ mov dword [edi+LI_TYPE],LI_TYPE_PCL
+ mov eax,[loaderKind]
+ mov dword [edi+LI_LOADER_KIND],eax
+ mov eax,[isolated]
+ mov dword [edi+LI_ISOLATED],eax
+ invoke WideCharToMultiByte,65001,0,[leafW],-1,liTmpA,128,0,0
+ lea eax,[edi+LI_NAME_A]
+ invoke lstrcpyA,eax,liTmpA
+ lea eax,[edi+LI_BASE_A]
+ invoke lstrcpyA,eax,addr baseA
+ lea eax,[edi+LI_LOADER_A]
+ invoke lstrcpyA,eax,addr loaderA
+ lea eax,[edi+LI_INHERITS_A]
+ invoke lstrcpyA,eax,addr inheritsA
+ lea eax,[edi+LI_SRC_DIR_W]
+ invoke lstrcpyW,eax,[verDirW]
+ lea eax,[edi+LI_DATA_DIR_W]
+ invoke lstrcpyW,eax,liTmpPathW
+ lea eax,[edi+LI_VER_LEAF_W]
+ invoke lstrcpyW,eax,[leafW]
+ cmp [mcRootW],0
+ je @f
+ cmp word [liCacheRootW],0
+ jne @f
+ invoke lstrcpyW,liCacheRootW,[mcRootW]
+@@:
+ inc [liCount]
+ mov [ok],1
+.done:
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Scan <mcRoot>\versions for subfolders containing <ver>.json.
+proc LiScanPclDir uses ebx esi edi,verRootW,mcRootW
+ locals
+  find WIN32_FIND_DATAW
+  pattern rw 1024
+  child rw 1024
+  fh dd ?
+ endl
+ mov [fh],-1
+ invoke lstrlenW,[verRootW]
+ cmp eax,900
+ ja .done
+ invoke lstrcpyW,addr pattern,[verRootW]
+ invoke lstrcatW,addr pattern,liWildW
+ invoke FindFirstFileW,addr pattern,addr find
+ cmp eax,-1
+ je .done
+ mov [fh],eax
+.next:
+ stdcall LiCancelled
+ test eax,eax
+ jnz .close
+ test [find.dwFileAttributes],400h
+ jnz .adv
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .adv
+ cmp word [find.cFileName],'.'
+ je .adv
+ invoke lstrlenW,[verRootW]
+ mov ebx,eax
+ invoke lstrlenW,addr find.cFileName
+ add eax,ebx
+ cmp eax,460
+ ja .adv
+ invoke lstrcpyW,addr child,[verRootW]
+ invoke lstrcatW,addr child,liSlashW
+ invoke lstrcatW,addr child,addr find.cFileName
+ stdcall LiInspectPclVersion,addr child,addr find.cFileName,[mcRootW]
+.adv:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .next
+.close:
+ invoke FindClose,[fh]
+.done:
+ mov eax,[liCount]
+ ret
+endp
+
+; Parse InstanceDir= from prismlauncher.cfg / multimc.cfg if present.
+proc LiReadPrismCustomInstDir uses ebx esi edi,cfgPathW,baseRootW,outDirW
+ locals
+  text dd ?
+  valA rb 512
+  valW rw 512
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ok],0
+ stdcall PackUiRegularFile,[cfgPathW]
+ test eax,eax
+ jz .done
+ stdcall EReadFile,[cfgPathW]
+ test eax,eax
+ jz .done
+ mov [text],eax
+ mov esi,eax
+.line:
+ cmp byte [esi],0
+ je .done
+ stdcall YggPrefixI,esi,liCfgInstDir
+ test eax,eax
+ jnz .found
+.skipLine:
+ lodsb
+ test al,al
+ jz .done
+ cmp al,10
+ jne .skipLine
+ jmp .line
+.found:
+ mov esi,eax
+ lea edi,[valA]
+ xor ecx,ecx
+.cp:
+ lodsb
+ test al,al
+ jz .endVal
+ cmp al,10
+ je .endVal
+ cmp al,13
+ je .endVal
+ cmp ecx,500
+ jae .endVal
+ stosb
+ inc ecx
+ jmp .cp
+.endVal:
+ mov byte [edi],0
+ cmp byte [valA],0
+ je .done
+ invoke MultiByteToWideChar,65001,0,addr valA,-1,addr valW,512
+ test eax,eax
+ jz .done
+ ; Relative path -> prepend baseRootW
+ cmp word [valW+2],':'
+ je .abs
+ invoke lstrcpyW,[outDirW],[baseRootW]
+ invoke lstrcatW,[outDirW],liSlashW
+ invoke lstrcatW,[outDirW],addr valW
+ jmp .check
+.abs:
+ invoke lstrcpyW,[outDirW],addr valW
+.check:
+ stdcall PackUiDirectory,[outDirW]
+ mov [ok],eax
+.done:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Auto-detect Prism / MultiMC or PCL / HMCL / .minecraft launcher root and populate liItems[].
+proc LiScanRoot uses ebx esi edi,rawRootW
+ locals
+  probe rw 1024
+  parent rw 1024
+  grand rw 1024
+  leaf rw 128
+ endl
+ mov [liCount],0
+ mov [liDetectedKind],0
+ mov [liSelected],-1
+ mov word [liCacheRootW],0
+ stdcall SetStatusA,liMsgScanning
+ stdcall LiCleanRoot,[rawRootW],liScanRootW
+ test eax,eax
+ jz .badRoot
+ ; 1. Prism / MultiMC root (<root>\instances)
+ invoke lstrcpyW,addr probe,liScanRootW
+ invoke lstrcatW,addr probe,liInstancesW
+ stdcall PackUiDirectory,addr probe
+ test eax,eax
+ jz .tryPrismCfg
+ stdcall LiScanPrismDir,addr probe,liScanRootW
+ test eax,eax
+ jz .tryPrismCfg
+ mov [liDetectedKind],LI_TYPE_PRISM
+ jmp .found
+.tryPrismCfg:
+ invoke lstrcpyW,addr probe,liScanRootW
+ invoke lstrcatW,addr probe,liPrismCfgW
+ stdcall LiReadPrismCustomInstDir,addr probe,liScanRootW,addr parent
+ test eax,eax
+ jnz .scanCustomPrism
+ invoke lstrcpyW,addr probe,liScanRootW
+ invoke lstrcatW,addr probe,liMmcCfgW
+ stdcall LiReadPrismCustomInstDir,addr probe,liScanRootW,addr parent
+ test eax,eax
+ jz .trySinglePrism
+.scanCustomPrism:
+ stdcall LiScanPrismDir,addr parent,liScanRootW
+ test eax,eax
+ jz .trySinglePrism
+ mov [liDetectedKind],LI_TYPE_PRISM
+ jmp .found
+.trySinglePrism:
+ ; 2. Single Prism instance folder (<root>\mmc-pack.json)
+ stdcall LiHasSubFile,liScanRootW,liMmcJsonW
+ test eax,eax
+ jz .tryPrismInstancesDirect
+ mov word [grand],0
+ stdcall LiParentDir,liScanRootW,addr parent
+ test eax,eax
+ jz @f
+ stdcall LiParentDir,addr parent,addr grand
+@@:
+ stdcall LiInspectPrismInstance,liScanRootW,addr grand
+ test eax,eax
+ jz .tryPrismInstancesDirect
+ mov [liDetectedKind],LI_TYPE_PRISM
+ jmp .found
+.tryPrismInstancesDirect:
+ ; 3. User directly selected the Prism "instances" directory
+ mov word [parent],0
+ stdcall LiParentDir,liScanRootW,addr parent
+ stdcall LiScanPrismDir,liScanRootW,addr parent
+ test eax,eax
+ jz .tryPclRoot
+ mov [liDetectedKind],LI_TYPE_PRISM
+ jmp .found
+.tryPclRoot:
+ ; 4. PCL / HMCL / portable OFFSET root (<root>\.minecraft\versions)
+ invoke lstrcpyW,addr parent,liScanRootW
+ invoke lstrcatW,addr parent,liDotMcW
+ invoke lstrcpyW,addr probe,addr parent
+ invoke lstrcatW,addr probe,liVersionsW
+ stdcall PackUiDirectory,addr probe
+ test eax,eax
+ jz .tryMcRoot
+ stdcall LiScanPclDir,addr probe,addr parent
+ test eax,eax
+ jz .tryMcRoot
+ mov [liDetectedKind],LI_TYPE_PCL
+ jmp .found
+.tryMcRoot:
+ ; 5. Direct .minecraft directory (<root>\versions)
+ invoke lstrcpyW,addr probe,liScanRootW
+ invoke lstrcatW,addr probe,liVersionsW
+ stdcall PackUiDirectory,addr probe
+ test eax,eax
+ jz .trySingleVersion
+ stdcall LiScanPclDir,addr probe,liScanRootW
+ test eax,eax
+ jz .trySingleVersion
+ mov [liDetectedKind],LI_TYPE_PCL
+ jmp .found
+.trySingleVersion:
+ ; 6. Single version directory (<root>\<leaf>.json)
+ stdcall LiLeafName,liScanRootW,addr leaf
+ test eax,eax
+ jz .none
+ mov word [grand],0
+ stdcall LiParentDir,liScanRootW,addr parent
+ test eax,eax
+ jz @f
+ stdcall LiParentDir,addr parent,addr grand
+@@:
+ stdcall LiInspectPclVersion,liScanRootW,addr leaf,addr grand
+ test eax,eax
+ jz .none
+ mov [liDetectedKind],LI_TYPE_PCL
+.found:
+ mov [liSelected],0
+ mov eax,liMsgFoundFmt
+ if defined OFFSET_I18N
+ stdcall LangTrA,eax
+ end if
+ cinvoke wsprintfA,liStatusBufA,eax,[liCount]
+ stdcall SetStatusA,liStatusBufA
+ mov eax,1
+ ret
+.badRoot:
+ stdcall SetStatusA,liMsgBadRoot
+ xor eax,eax
+ ret
+.none:
+ stdcall SetStatusA,liMsgNoneFound
+ xor eax,eax
+ ret
+endp
+
+; Copy one regular file if destination does not yet exist (symlink-safe).
+proc LiCopyMissingFile uses ebx esi edi,srcW,dstW
+ locals
+  parent rw 1024
+ endl
+ stdcall PackUiRegularFile,[srcW]
+ test eax,eax
+ jz .bad
+ invoke GetFileAttributesW,[dstW]
+ cmp eax,-1
+ jne .ok
+ stdcall LiParentDir,[dstW],addr parent
+ test eax,eax
+ jz .bad
+ stdcall EnsureDirectory,addr parent
+ test eax,eax
+ jz .bad
+ invoke CopyFileW,[srcW],[dstW],1
+ test eax,eax
+ jz .bad
+ inc [liCopiedFiles]
+.ok:
+ mov eax,1
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Check if a root-level directory/file inside a source game dir should be skipped.
+proc LiSkipRootEntry uses ebx esi edi,nameW,verLeafW
+ invoke lstrcmpiW,[nameW],liPclDirW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liHmclDirW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liNativesDirW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liRuntimeDirW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liLauncherProfW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liOffsetIniW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liOffsetExeW
+ test eax,eax
+ jz .skip
+ ; Skip offset-natives* directories
+ invoke lstrlenW,[nameW]
+ cmp eax,14
+ jb .chkExt
+ mov esi,[nameW]
+ mov edi,liTmpPath3W
+ mov ecx,14
+ rep movsw
+ mov word [edi],0
+ invoke lstrcmpiW,liTmpPath3W,liOffsetNatPreW
+ test eax,eax
+ jz .skip
+.chkExt:
+ ; Skip executable/script extensions at root level
+ invoke lstrlenW,[nameW]
+ cmp eax,4
+ jb .chkVer
+ mov esi,[nameW]
+ lea edi,[esi+eax*2-8]
+ invoke lstrcmpiW,edi,liExeExtW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,edi,liBatExtW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,edi,liCmdExtW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,edi,liPs1ExtW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,edi,liVbsExtW
+ test eax,eax
+ jz .skip
+.chkVer:
+ ; Skip <verLeaf>.json and <verLeaf>.jar when copying from a version-isolated PCL folder
+ cmp [verLeafW],0
+ je .keep
+ invoke lstrcpyW,liTmpPath3W,[verLeafW]
+ invoke lstrcatW,liTmpPath3W,liJsonExtW
+ invoke lstrcmpiW,[nameW],liTmpPath3W
+ test eax,eax
+ jz .skip
+ invoke lstrcpyW,liTmpPath3W,[verLeafW]
+ invoke lstrcatW,liTmpPath3W,liJarExtW
+ invoke lstrcmpiW,[nameW],liTmpPath3W
+ test eax,eax
+ jz .skip
+.keep:
+ xor eax,eax
+ ret
+.skip:
+ mov eax,1
+ ret
+endp
+
+; Safe recursive directory copy for instance game data (mods, config, saves, shaders, etc.).
+; Never follows symlinks/reparse points and omits sensitive/launcher-owned files at all depths.
+proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
+ locals
+  find WIN32_FIND_DATAW
+  pattern rw 1024
+  subSrc rw 1024
+  subDst rw 1024
+  fh dd ?
+  ok dd ?
+ endl
+ mov [fh],-1
+ mov [ok],0
+ cmp [depth],32
+ ja .done
+ stdcall LiCancelled
+ test eax,eax
+ jnz .done
+ stdcall PackUiDirectory,[srcDirW]
+ test eax,eax
+ jz .emptyOk
+ invoke lstrlenW,[srcDirW]
+ cmp eax,950
+ ja .done
+ invoke lstrlenW,[dstDirW]
+ cmp eax,950
+ ja .done
+ invoke lstrcpyW,addr pattern,[srcDirW]
+ invoke lstrcatW,addr pattern,liWildW
+ invoke FindFirstFileW,addr pattern,addr find
+ cmp eax,-1
+ jne .opened
+ invoke GetLastError
+ cmp eax,2
+ je .emptyOk
+ cmp eax,18
+ je .emptyOk
+ jmp .done
+.opened:
+ mov [fh],eax
+.entry:
+ stdcall LiCancelled
+ test eax,eax
+ jnz .done
+ cmp word [find.cFileName],'.'
+ jne .chkSkip
+ cmp word [find.cFileName+2],0
+ je .next
+ cmp word [find.cFileName+2],'.'
+ jne .chkSkip
+ cmp word [find.cFileName+4],0
+ je .next
+.chkSkip:
+ test [find.dwFileAttributes],400h ; skip symlinks / junctions
+ jnz .next
+ stdcall PeSkipName,addr find.cFileName
+ test eax,eax
+ jnz .next
+ cmp [depth],0
+ jne .buildPaths
+ stdcall LiSkipRootEntry,addr find.cFileName,[verLeafW]
+ test eax,eax
+ jnz .next
+.buildPaths:
+ invoke lstrlenW,[srcDirW]
+ mov ebx,eax
+ invoke lstrlenW,addr find.cFileName
+ add eax,ebx
+ cmp eax,980
+ ja .next
+ invoke lstrlenW,[dstDirW]
+ mov ebx,eax
+ invoke lstrlenW,addr find.cFileName
+ add eax,ebx
+ cmp eax,980
+ ja .next
+ invoke lstrcpyW,addr subSrc,[srcDirW]
+ invoke lstrcatW,addr subSrc,liSlashW
+ invoke lstrcatW,addr subSrc,addr find.cFileName
+ invoke lstrcpyW,addr subDst,[dstDirW]
+ invoke lstrcatW,addr subDst,liSlashW
+ invoke lstrcatW,addr subDst,addr find.cFileName
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .copyFile
+ mov eax,[depth]
+ inc eax
+ stdcall LiCopyTree,addr subSrc,addr subDst,[verLeafW],eax
+ test eax,eax
+ jz .done
+ jmp .next
+.copyFile:
+ stdcall EnsureDirectory,[dstDirW]
+ test eax,eax
+ jz .done
+ invoke CopyFileW,addr subSrc,addr subDst,0
+ test eax,eax
+ jz .done
+ inc [liCopiedFiles]
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .entry
+.emptyOk:
+ mov [ok],1
+.done:
+ cmp [fh],-1
+ je @f
+ invoke FindClose,[fh]
+@@:
+ mov eax,[ok]
+ ret
+endp
+
+; Convert slash-separated relative ASCII path to backslash UTF-16 and copy from srcRoot -> dstRoot.
+proc LiCopyRelArtifact uses esi edi,relA,subDirW,srcRootW,dstRootW
+ locals
+  relW rw 512
+  srcW rw 1024
+  dstW rw 1024
+ endl
+ stdcall PSafePath,[relA]
+ test eax,eax
+ jz .bad
+ invoke MultiByteToWideChar,65001,8,[relA],-1,addr relW,512
+ test eax,eax
+ jz .bad
+ lea esi,[relW]
+.slash:
+ mov ax,[esi]
+ test ax,ax
+ jz .build
+ cmp ax,'/'
+ jne @f
+ mov word [esi],92
+@@:
+ add esi,2
+ jmp .slash
+.build:
+ invoke lstrcpyW,addr srcW,[srcRootW]
+ invoke lstrcatW,addr srcW,[subDirW]
+ invoke lstrcatW,addr srcW,liSlashW
+ invoke lstrcatW,addr srcW,addr relW
+ invoke lstrcpyW,addr dstW,[dstRootW]
+ invoke lstrcatW,addr dstW,[subDirW]
+ invoke lstrcatW,addr dstW,liSlashW
+ invoke lstrcatW,addr dstW,addr relW
+ stdcall LiCopyMissingFile,addr srcW,addr dstW
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Copy all libraries & assets referenced by jsonPathW from srcMcRootW to dstStageW.
+; Tracks liMissingLibs and liMissingAssets so caller knows if network fallback is needed.
+proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstStageW
+ locals
+  text dd ?
+  ctx dd ?
+  root dd ?
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  lib dd ?
+  dls dd ?
+  art dd ?
+  cls dd ?
+  idxText dd ?
+  idxCtx dd ?
+  idxRoot dd ?
+  objs dd ?
+  objCnt dd ?
+  objIdx dd ?
+  hashA rb 64
+  relA rb 128
+  idxSrcW rw 1024
+  idxDstW rw 1024
+  idxIdW rw 128
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [idxText],0
+ mov [idxCtx],0
+ mov [liMissingLibs],0
+ mov [liMissingAssets],0
+ mov [ok],0
+ cmp [srcMcRootW],0
+ je .noCache
+ mov esi,[srcMcRootW]
+ cmp word [esi],0
+ jne .readJson
+.noCache:
+ mov [liMissingLibs],1
+ mov [liMissingAssets],1
+ mov eax,1
+ ret
+.readJson:
+ stdcall EReadFile,[jsonPathW]
+ test eax,eax
+ jz .done
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ ; 1. Copy referenced libraries
+ stdcall JsonGet,[ctx],[root],liKeyLibraries
+ test eax,eax
+ jz .assets
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ mov [cnt],eax
+ mov [idx],0
+.libLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .assets
+ stdcall LiCancelled
+ test eax,eax
+ jnz .done
+ stdcall JsonAt,[ctx],[list],[idx]
+ mov [lib],eax
+ stdcall EAllowed,[ctx],eax
+ test eax,eax
+ jz .nextLib
+ stdcall JsonGet,[ctx],[lib],liKeyDownloads
+ mov [dls],eax
+ stdcall JsonGet,[ctx],eax,liKeyArtifact
+ mov [art],eax
+ test eax,eax
+ jz .tryMavenName
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ stdcall JsonString,[ctx],eax,liTmpA,1024
+ test eax,eax
+ jz .tryMavenName
+ stdcall LiCopyRelArtifact,liTmpA,liLibrariesW,[srcMcRootW],[dstStageW]
+ test eax,eax
+ jnz .chkNative
+ inc [liMissingLibs]
+ jmp .chkNative
+.tryMavenName:
+ stdcall JsonGet,[ctx],[lib],liKeyName
+ stdcall JsonString,[ctx],eax,pName,512
+ test eax,eax
+ jz .chkNative
+ stdcall PMavenParse,pName
+ test eax,eax
+ jz .chkNative
+ stdcall PMavenPath
+ test eax,eax
+ jz .chkNative
+ stdcall LiCopyRelArtifact,pRel,liLibrariesW,[srcMcRootW],[dstStageW]
+ test eax,eax
+ jnz .chkNative
+ inc [liMissingLibs]
+.chkNative:
+ cmp [dls],0
+ je .nextLib
+ stdcall JsonGet,[ctx],[dls],liKeyClassifiers
+ test eax,eax
+ jz .nextLib
+ mov [cls],eax
+ stdcall JsonGet,[ctx],eax,liKeyNatWin
+ test eax,eax
+ jnz .copyNat
+ stdcall JsonGet,[ctx],[cls],liKeyNatWin64
+ test eax,eax
+ jz .nextLib
+.copyNat:
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ stdcall JsonString,[ctx],eax,liTmpA,1024
+ test eax,eax
+ jz .nextLib
+ stdcall LiCopyRelArtifact,liTmpA,liLibrariesW,[srcMcRootW],[dstStageW]
+.nextLib:
+ inc [idx]
+ jmp .libLoop
+.assets:
+ ; 2. Copy referenced asset index + objects
+ stdcall JsonGet,[ctx],[root],liKeyAssetIdx
+ test eax,eax
+ jz .doneOk
+ stdcall JsonGet,[ctx],eax,liKeyId
+ stdcall JsonString,[ctx],eax,liTmp2A,128
+ test eax,eax
+ jz .doneOk
+ invoke MultiByteToWideChar,65001,8,liTmp2A,-1,addr idxIdW,128
+ test eax,eax
+ jz .doneOk
+ invoke lstrcpyW,addr idxSrcW,[srcMcRootW]
+ invoke lstrcatW,addr idxSrcW,liIndexesW
+ invoke lstrcatW,addr idxSrcW,addr idxIdW
+ invoke lstrcatW,addr idxSrcW,liJsonExtW
+ invoke lstrcpyW,addr idxDstW,[dstStageW]
+ invoke lstrcatW,addr idxDstW,liIndexesW
+ invoke lstrcatW,addr idxDstW,addr idxIdW
+ invoke lstrcatW,addr idxDstW,liJsonExtW
+ stdcall LiCopyMissingFile,addr idxSrcW,addr idxDstW
+ test eax,eax
+ jz .missAssetIdx
+ stdcall EReadFile,addr idxSrcW
+ test eax,eax
+ jz .doneOk
+ mov [idxText],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .doneOk
+ mov [idxCtx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .doneOk
+ mov [idxRoot],eax
+ stdcall JsonGet,[idxCtx],[idxRoot],liKeyObjects
+ test eax,eax
+ jz .doneOk
+ mov [objs],eax
+ stdcall JsonCount,[idxCtx],eax
+ mov [objCnt],eax
+ mov [objIdx],0
+.objLoop:
+ mov eax,[objIdx]
+ cmp eax,[objCnt]
+ jae .doneOk
+ stdcall LiCancelled
+ test eax,eax
+ jnz .done
+ stdcall JsonValueAt,[idxCtx],[objs],[objIdx]
+ test eax,eax
+ jz .nextObj
+ stdcall JsonGet,[idxCtx],eax,liKeyHash
+ stdcall JsonString,[idxCtx],eax,addr hashA,64
+ cmp eax,40
+ jne .nextObj
+ ; Build objects/<hh>/<hash>
+ mov al,byte [hashA]
+ mov byte [relA],al
+ mov al,byte [hashA+1]
+ mov byte [relA+1],al
+ mov byte [relA+2],'/'
+ lea eax,[relA+3]
+ invoke lstrcpyA,eax,addr hashA
+ invoke MultiByteToWideChar,65001,8,addr relA,-1,addr idxIdW,128
+ test eax,eax
+ jz .nextObj
+ ; Convert '/' to '\'
+ mov word [idxIdW+4],92
+ invoke lstrcpyW,addr idxSrcW,[srcMcRootW]
+ invoke lstrcatW,addr idxSrcW,liObjectsW
+ invoke lstrcatW,addr idxSrcW,addr idxIdW
+ invoke lstrcpyW,addr idxDstW,[dstStageW]
+ invoke lstrcatW,addr idxDstW,liObjectsW
+ invoke lstrcatW,addr idxDstW,addr idxIdW
+ stdcall LiCopyMissingFile,addr idxSrcW,addr idxDstW
+ test eax,eax
+ jnz .nextObj
+ inc [liMissingAssets]
+.nextObj:
+ inc [objIdx]
+ jmp .objLoop
+.missAssetIdx:
+ inc [liMissingAssets]
+.doneOk:
+ mov [ok],1
+.done:
+ cmp [idxCtx],0
+ je @f
+ stdcall JsonFree,[idxCtx]
+@@:
+ stdcall FreeMem,[idxText]
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Check if a PCL/.minecraft version folder is directly standalone-launchable by OFFSET
+; (no inheritsFrom, modern arguments, mainClass, all allowed libraries have downloads.artifact.path,
+; and <ver>.jar exists).
+proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
+ locals
+  pathW rw 1024
+  text dd ?
+  ctx dd ?
+  root dd ?
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  lib dd ?
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [ok],0
+ ; Must have <ver>.jar
+ invoke lstrcpyW,addr pathW,[verDirW]
+ invoke lstrcatW,addr pathW,liSlashW
+ invoke lstrcatW,addr pathW,[leafW]
+ invoke lstrcatW,addr pathW,liJarExtW
+ stdcall PackUiRegularFile,addr pathW
+ test eax,eax
+ jz .done
+ ; Open <ver>.json
+ invoke lstrcpyW,addr pathW,[verDirW]
+ invoke lstrcatW,addr pathW,liSlashW
+ invoke lstrcatW,addr pathW,[leafW]
+ invoke lstrcatW,addr pathW,liJsonExtW
+ stdcall EReadFile,addr pathW
+ test eax,eax
+ jz .done
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ ; Must NOT inherit another version
+ stdcall JsonGet,[ctx],[root],liKeyInherits
+ test eax,eax
+ jnz .done
+ ; Must have modern arguments (jvm & game) and mainClass
+ stdcall JsonGet,[ctx],[root],liKeyArguments
+ test eax,eax
+ jz .done
+ mov ebx,eax
+ stdcall JsonGet,[ctx],ebx,liKeyJvm
+ test eax,eax
+ jz .done
+ stdcall JsonGet,[ctx],ebx,liKeyGame
+ test eax,eax
+ jz .done
+ stdcall JsonGet,[ctx],[root],liKeyMain
+ test eax,eax
+ jz .done
+ ; Every allowed library with no classifiers must have downloads.artifact.path
+ stdcall JsonGet,[ctx],[root],liKeyLibraries
+ test eax,eax
+ jz .done
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ mov [cnt],eax
+ mov [idx],0
+.libLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .good
+ stdcall JsonAt,[ctx],[list],eax
+ mov [lib],eax
+ stdcall EAllowed,[ctx],eax
+ test eax,eax
+ jz .nextLib
+ stdcall JsonGet,[ctx],[lib],liKeyDownloads
+ test eax,eax
+ jz .done
+ mov ebx,eax
+ stdcall JsonGet,[ctx],ebx,liKeyArtifact
+ test eax,eax
+ jnz .hasArt
+ ; Natives-only entry with classifiers is also valid
+ stdcall JsonGet,[ctx],ebx,liKeyClassifiers
+ test eax,eax
+ jz .done
+ jmp .nextLib
+.hasArt:
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ test eax,eax
+ jz .done
+.nextLib:
+ inc [idx]
+ jmp .libLoop
+.good:
+ mov [ok],1
+.done:
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Copy version JSON to dstJsonW, rewriting top-level "id" string value to newIdA if needed.
+proc LiCopyAndRewriteId uses ebx esi edi,srcJsonW,dstJsonW,newIdA
+ locals
+  text dd ?
+  ctx dd ?
+  root dd ?
+  idTok dd ?
+  outBuf dd ?
+  fh dd ?
+  wrote dd ?
+  prefixLen dd ?
+  suffixPtr dd ?
+  suffixLen dd ?
+  newLen dd ?
+  totalLen dd ?
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [outBuf],0
+ mov [fh],-1
+ mov [ok],0
+ stdcall EReadFile,[srcJsonW]
+ test eax,eax
+ jz .done
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .done
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ test eax,eax
+ jz .done
+ mov [root],eax
+ stdcall JsonGet,[ctx],[root],liKeyId
+ test eax,eax
+ jz .done
+ cmp dword [eax],J_STR
+ jne .done
+ mov [idTok],eax
+ stdcall JsonString,[ctx],eax,liTmp2A,128
+ invoke lstrcmpA,liTmp2A,[newIdA]
+ test eax,eax
+ jnz .rewrite
+ ; ID already matches: direct copy
+ invoke CopyFileW,[srcJsonW],[dstJsonW],0
+ mov [ok],eax
+ jmp .done
+.rewrite:
+ mov esi,[idTok]
+ mov eax,[esi+4] ; start of id string content inside [text]
+ sub eax,[text]
+ mov [prefixLen],eax
+ mov edx,[esi+4]
+ add edx,[esi+8]
+ mov [suffixPtr],edx
+ invoke lstrlenA,edx
+ mov [suffixLen],eax
+ invoke lstrlenA,[newIdA]
+ mov [newLen],eax
+ add eax,[prefixLen]
+ add eax,[suffixLen]
+ mov [totalLen],eax
+ inc eax
+ mov ebx,eax
+ invoke GetProcessHeap
+ invoke HeapAlloc,eax,0,ebx
+ test eax,eax
+ jz .done
+ mov [outBuf],eax
+ mov edi,eax
+ mov esi,[text]
+ mov ecx,[prefixLen]
+ rep movsb
+ mov esi,[newIdA]
+ mov ecx,[newLen]
+ rep movsb
+ mov esi,[suffixPtr]
+ mov ecx,[suffixLen]
+ rep movsb
+ mov byte [edi],0
+ invoke CreateFileW,[dstJsonW],GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0
+ cmp eax,-1
+ je .done
+ mov [fh],eax
+ invoke WriteFile,[fh],[outBuf],[totalLen],addr wrote,0
+ test eax,eax
+ jz .done
+ mov eax,[wrote]
+ cmp eax,[totalLen]
+ jne .done
+ mov [ok],1
+.done:
+ cmp [fh],-1
+ je @f
+ invoke CloseHandle,[fh]
+@@:
+ stdcall FreeMem,[outBuf]
+ cmp [ctx],0
+ je @f
+ stdcall JsonFree,[ctx]
+@@:
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Produce an ASCII-safe OFFSET version id (VsSafeId) from nameA.
+proc LiMakeSafeVersionId uses esi edi,nameA,baseA,outIdA
+ stdcall VsSafeId,[nameA]
+ test eax,eax
+ jz .sanitize
+ invoke lstrcpyA,[outIdA],[nameA]
+ ret
+.sanitize:
+ mov esi,[nameA]
+ mov edi,[outIdA]
+ xor ecx,ecx
+.loop:
+ lodsb
+ test al,al
+ jz .endClean
+ cmp ecx,80
+ jae .endClean
+ cmp al,'0'
+ jb .dash
+ cmp al,'9'
+ jbe .put
+ cmp al,'A'
+ jb .dash
+ cmp al,'Z'
+ jbe .put
+ cmp al,'_'
+ je .put
+ cmp al,'a'
+ jb .dash
+ cmp al,'z'
+ jbe .put
+ cmp al,'-'
+ je .put
+ cmp al,'.'
+ je .put
+.dash:
+ mov al,'-'
+.put:
+ stosb
+ inc ecx
+ jmp .loop
+.endClean:
+ mov byte [edi],0
+ ; Strip leading/trailing dots or dashes
+ mov esi,[outIdA]
+.trimLead:
+ mov al,[esi]
+ cmp al,'-'
+ je .advL
+ cmp al,'.'
+ je .advL
+ jmp .copyTrim
+.advL:
+ inc esi
+ jmp .trimLead
+.copyTrim:
+ cmp esi,[outIdA]
+ je .trimEnd
+ invoke lstrcpyA,[outIdA],esi
+.trimEnd:
+ invoke lstrlenA,[outIdA]
+ mov edi,[outIdA]
+.trimR:
+ test eax,eax
+ jz .chkValid
+ cmp byte [edi+eax-1],'.'
+ je .cutR
+ cmp byte [edi+eax-1],'-'
+ je .cutR
+ jmp .chkValid
+.cutR:
+ dec eax
+ mov byte [edi+eax],0
+ jmp .trimR
+.chkValid:
+ stdcall VsSafeId,[outIdA]
+ test eax,eax
+ jnz .done
+ ; Fallback: base version or 'imported-mc'
+ cmp [baseA],0
+ je .defId
+ stdcall VsSafeId,[baseA]
+ test eax,eax
+ jz .defId
+ invoke lstrcpyA,[outIdA],[baseA]
+ ret
+.defId:
+ invoke lstrcpyA,[outIdA],liFallbackIdA
+.done:
+ ret
+endp
+
+; Recursively remove staging folder on failure (never follows symlinks).
+proc LiRemoveTree uses ebx esi edi,dirW,depth
+ locals
+  find WIN32_FIND_DATAW
+  pat rw 1024
+  child rw 1024
+  fh dd ?
+ endl
+ mov [fh],-1
+ cmp [depth],32
+ ja .done
+ stdcall PackUiDirectory,[dirW]
+ test eax,eax
+ jz .done
+ invoke lstrcpyW,addr pat,[dirW]
+ invoke lstrcatW,addr pat,liWildW
+ invoke FindFirstFileW,addr pat,addr find
+ cmp eax,-1
+ je .rmDir
+ mov [fh],eax
+.loop:
+ cmp word [find.cFileName],'.'
+ jne .del
+ cmp word [find.cFileName+2],0
+ je .next
+ cmp word [find.cFileName+2],'.'
+ jne .del
+ cmp word [find.cFileName+4],0
+ je .next
+.del:
+ invoke lstrcpyW,addr child,[dirW]
+ invoke lstrcatW,addr child,liSlashW
+ invoke lstrcatW,addr child,addr find.cFileName
+ test [find.dwFileAttributes],400h
+ jnz .next
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .file
+ mov eax,[depth]
+ inc eax
+ stdcall LiRemoveTree,addr child,eax
+ jmp .next
+.file:
+ invoke SetFileAttributesW,addr child,FILE_ATTRIBUTE_NORMAL
+ invoke DeleteFileW,addr child
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .loop
+ invoke FindClose,[fh]
+.rmDir:
+ invoke RemoveDirectoryW,[dirW]
+.done:
+ ret
+endp
+
+; Import selected item liItems[index] into <packRoot>\<targetFolderW> as a standalone OFFSET instance.
+proc LiImportIndex uses ebx esi edi,index,targetFolderW
+ locals
+  savedGame rw 1024
+  savedVer rb 128
+  verIdW rw 128
+  dstVerDir rw 1024
+  srcJson rw 1024
+  dstJson rw 1024
+  srcJar rw 1024
+  dstJar rw 1024
+  rec dd ?
+  ok dd ?
+ endl
+ mov [ok],0
+ mov [liResult],0
+ mov [liCopiedFiles],0
+ mov eax,[index]
+ cmp eax,[liCount]
+ jae .badSel
+ imul eax,LI_STRIDE
+ lea esi,[liItems+eax]
+ mov [rec],esi
+ invoke lstrcpyW,addr savedGame,gameDir
+ invoke lstrcpyA,addr savedVer,selectedVersion
+ stdcall PackImportLeafSafe,[targetFolderW]
+ test eax,eax
+ jz .badDest
+ stdcall EnsureDirectory,packRoot
+ test eax,eax
+ jz .badDest
+ invoke lstrcpyW,pkDestination,packRoot
+ invoke lstrcatW,pkDestination,liSlashW
+ invoke lstrcatW,pkDestination,[targetFolderW]
+ ; Destination must not already exist
+ invoke GetFileAttributesW,pkDestination
+ cmp eax,-1
+ jne .badDest
+ invoke lstrcpyW,pkStage,pkDestination
+ invoke lstrcatW,pkStage,pkStageSuffix
+ invoke GetFileAttributesW,pkStage
+ cmp eax,-1
+ jne .badDest
+ stdcall EnsureDirectory,pkStage
+ test eax,eax
+ jz .badDest
+ stdcall SetStatusA,liMsgImportStart
+ mov esi,[rec]
+ lea eax,[esi+LI_NAME_A]
+ invoke lstrcpyA,packInstalledName,eax
+ stdcall PkQuoteInstalledName
+ mov [pkSkippedCount],0
+ ; Branch: PCL direct standalone vs Prism / Loader-normalized import
+ cmp dword [esi+LI_TYPE],LI_TYPE_PCL
+ jne .loaderInstall
+ lea eax,[esi+LI_SRC_DIR_W]
+ lea ebx,[esi+LI_VER_LEAF_W]
+ stdcall LiCheckDirectStandalone,eax,ebx
+ test eax,eax
+ jz .loaderInstall
+ ; ---- Direct complete standalone import (100% offline-capable!) ----
+ mov esi,[rec]
+ lea eax,[esi+LI_NAME_A]
+ lea ebx,[esi+LI_BASE_A]
+ stdcall LiMakeSafeVersionId,eax,ebx,packInstalledVersion
+ invoke MultiByteToWideChar,65001,8,packInstalledVersion,-1,addr verIdW,128
+ test eax,eax
+ jz .fail
+ invoke lstrcpyW,addr dstVerDir,pkStage
+ invoke lstrcatW,addr dstVerDir,eVersions
+ invoke lstrcatW,addr dstVerDir,addr verIdW
+ stdcall EnsureDirectory,addr dstVerDir
+ test eax,eax
+ jz .fail
+ ; Source JSON & JAR
+ mov esi,[rec]
+ lea eax,[esi+LI_SRC_DIR_W]
+ invoke lstrcpyW,addr srcJson,eax
+ invoke lstrcatW,addr srcJson,liSlashW
+ lea eax,[esi+LI_VER_LEAF_W]
+ invoke lstrcatW,addr srcJson,eax
+ invoke lstrcpyW,addr srcJar,addr srcJson
+ invoke lstrcatW,addr srcJson,liJsonExtW
+ invoke lstrcatW,addr srcJar,liJarExtW
+ ; Destination JSON & JAR
+ invoke lstrcpyW,addr dstJson,addr dstVerDir
+ invoke lstrcatW,addr dstJson,liSlashW
+ invoke lstrcatW,addr dstJson,addr verIdW
+ invoke lstrcpyW,addr dstJar,addr dstJson
+ invoke lstrcatW,addr dstJson,liJsonExtW
+ invoke lstrcatW,addr dstJar,liJarExtW
+ stdcall LiCopyAndRewriteId,addr srcJson,addr dstJson,packInstalledVersion
+ test eax,eax
+ jz .fail
+ invoke CopyFileW,addr srcJar,addr dstJar,0
+ test eax,eax
+ jz .fail
+ stdcall SetStatusA,liMsgCopyLibs
+ stdcall LiCopyVersionLibrariesAndAssets,addr srcJson,liCacheRootW,pkStage
+ test eax,eax
+ jz .fail
+ ; If any library or asset was missing locally, fetch only missing ones via Engine
+ cmp [liMissingLibs],0
+ jne .fetchMissing
+ cmp [liMissingAssets],0
+ je .copyGameData
+.fetchMissing:
+ invoke lstrcpyW,gameDir,pkStage
+ invoke lstrcpyA,selectedVersion,packInstalledVersion
+ lea eax,[savedGame]
+ mov [mcsPackCache],eax
+ stdcall EValidateVersion
+ test eax,eax
+ jz .fetchDone
+ stdcall EBuildPaths
+ stdcall ELoadMetadata
+ test eax,eax
+ jz .fetchDone
+ cmp [liMissingLibs],0
+ je .chkMissingAssets
+ stdcall EInstallLibraries
+ test eax,eax
+ jz .fetchFail
+.chkMissingAssets:
+ cmp [liMissingAssets],0
+ je .fetchDone
+ stdcall EInstallAssets
+ test eax,eax
+ jz .fetchFail
+.fetchDone:
+ mov [mcsPackCache],0
+ stdcall ECleanup
+ jmp .copyGameData
+.fetchFail:
+ mov [mcsPackCache],0
+ stdcall ECleanup
+ jmp .fail
+.loaderInstall:
+ ; ---- Prism instance OR inherited/non-standalone PCL version ----
+ mov esi,[rec]
+ lea eax,[esi+LI_BASE_A]
+ cmp byte [eax],0
+ je .fail
+ invoke lstrcpyA,pkBase,eax
+ mov eax,dword [esi+LI_LOADER_KIND]
+ mov [pkLoaderKind],eax
+ lea eax,[esi+LI_LOADER_A]
+ invoke lstrcpyA,pkLoader,eax
+ ; Point mcsPackCache at source launcher root so official libraries/assets copy locally!
+ cmp word [liCacheRootW],0
+ jne .useSrcCache
+ lea eax,[savedGame]
+ jmp .setCache
+.useSrcCache:
+ mov eax,liCacheRootW
+.setCache:
+ mov [mcsPackCache],eax
+ stdcall PkInstallGame
+ mov [mcsPackCache],0
+ test eax,eax
+ jz .fail
+.copyGameData:
+ stdcall LiCancelled
+ test eax,eax
+ jnz .cancel
+ stdcall SetStatusA,liMsgCopyData
+ mov esi,[rec]
+ lea eax,[esi+LI_DATA_DIR_W]
+ lea ebx,[esi+LI_VER_LEAF_W]
+ cmp dword [esi+LI_TYPE],LI_TYPE_PRISM
+ jne @f
+ xor ebx,ebx
+@@:
+ stdcall LiCopyTree,eax,pkStage,ebx,0
+ test eax,eax
+ jz .fail
+ stdcall LiCancelled
+ test eax,eax
+ jnz .cancel
+ ; Publish .offset-pack.json + atomic rename stage -> pkDestination
+ stdcall PkPublish
+ test eax,eax
+ jz .fail
+ mov [ok],1
+ mov [liResult],1
+ stdcall SetStatusA,liMsgImportDone
+ jmp .restore
+.cancel:
+ stdcall SetStatusA,liMsgCancel
+ jmp .cleanupStage
+.badSel:
+ stdcall SetStatusA,liMsgNeedSelect
+ xor eax,eax
+ ret
+.badDest:
+ stdcall SetStatusA,pkMsgDestination
+ jmp .restore
+.fail:
+ stdcall SetStatusA,liMsgImportFail
+.cleanupStage:
+ cmp word [pkStage],0
+ je .restore
+ stdcall LiRemoveTree,pkStage,0
+.restore:
+ invoke lstrcpyW,gameDir,addr savedGame
+ invoke lstrcpyA,selectedVersion,addr savedVer
+ mov eax,[ok]
+ ret
+endp

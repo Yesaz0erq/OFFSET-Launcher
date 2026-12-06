@@ -1794,6 +1794,71 @@
       "zh": "外置登录皮肤请在对应皮肤站网页上传；此处支持预览与导出。",
       "en": "Upload skins on your skin site's web portal; preview & export work here.",
       "ja": "外部ログインのスキン変更は皮膚サイト上で行えます（プレビュー・書き出し対応）。"
+    },
+    "sPackFullImportTab": {
+      "zh": "导入完整包",
+      "en": "From Launcher",
+      "ja": "完全版導入"
+    },
+    "sLiBrowseRoot": {
+      "zh": "选择启动器目录",
+      "en": "Choose folder",
+      "ja": "フォルダ選択"
+    },
+    "sLiPickTitle": {
+      "zh": "选择 Prism / PCL 启动器根目录",
+      "en": "Select Prism or PCL launcher root folder",
+      "ja": "Prism / PCL ランチャーのルートフォルダを選択"
+    },
+    "sLiSubtitle": {
+      "zh": "支持 Prism Launcher / MultiMC、PCL / HMCL 及 .minecraft 根目录，直接导入已有完整版本与模组。",
+      "en": "Import complete versions & mods directly from Prism Launcher, MultiMC, PCL, HMCL, or .minecraft roots.",
+      "ja": "Prism Launcher・MultiMC・PCL・HMCL・.minecraft のルートから完全なバージョンと Mod を直接導入できます。"
+    },
+    "sLiRootLabel": {
+      "zh": "启动器根目录（输入路径或点击浏览）",
+      "en": "Launcher root directory (type path or browse)",
+      "ja": "ランチャールートディレクトリ（入力または参照）"
+    },
+    "sLiRootCue": {
+      "zh": "例如 D:\\PCL2 或 C:\\Users\\你的用户名\\AppData\\Roaming\\PrismLauncher",
+      "en": "e.g. D:\\PCL2 or C:\\Users\\You\\AppData\\Roaming\\PrismLauncher",
+      "ja": "例: D:\\PCL2 または %APPDATA%\\PrismLauncher"
+    },
+    "sLiScan": {
+      "zh": "扫描版本",
+      "en": "Scan",
+      "ja": "スキャン"
+    },
+    "sLiVersionsLabel": {
+      "zh": "检测到的版本 / 实例",
+      "en": "Detected versions / instances",
+      "ja": "検出されたバージョン / インスタンス"
+    },
+    "sLiHint": {
+      "zh": "自动复制该版本的模组、配置、存档、材质与共享依赖库，绝不修改原启动器文件。",
+      "en": "Copies mods, configs, saves, resources and shared libraries without modifying the source launcher.",
+      "ja": "Mod・設定・セーブ・リソース・共有ライブラリを安全に複製し、元のランチャーは変更しません。"
+    },
+    "sLiImportBtn": {
+      "zh": "导入选中版本",
+      "en": "Import selected",
+      "ja": "選択版を導入"
+    },
+    "sLiClearBtn": {
+      "zh": "清空列表",
+      "en": "Clear",
+      "ja": "クリア"
+    },
+    "sPackExportFull": {
+      "zh": "完整包(含启动器)",
+      "en": "Full + Launcher",
+      "ja": "完全版+起動器"
+    },
+    "sPackExportFullNote": {
+      "zh": "导出便携完整 ZIP，内置 OFFSET.exe 启动器、预配置 offset.ini、游戏核心、依赖库、资源与所选模组/配置，解压后双击 OFFSET.exe 即可直接启动（不含个人账户与令牌）。",
+      "en": "Exports a self-contained portable ZIP with OFFSET.exe, pre-configured offset.ini, game core, libraries, assets and selected mods/configs. Extract and run OFFSET.exe directly (no account tokens included).",
+      "ja": "OFFSET.exe 本体・設定済み offset.ini・ゲーム本体・ライブラリ・アセット・選択した Mod/設定をまとめた完全版 ZIP を出力します。展開してすぐ起動できます（アカウント情報は除外）。"
     }
   },
   "status": {
@@ -2886,6 +2951,78 @@
       "zh": "暂时无法从皮肤站读取角色皮肤。",
       "en": "Could not load skin from third-party skin server.",
       "ja": "外部スキンサーバーからスキンを読み込めませんでした。"
+    },
+    "liMsgScanning": {
+      "source": "en",
+      "zh": "正在扫描启动器目录中的版本与实例…",
+      "en": "Scanning launcher directory for versions and instances...",
+      "ja": "ランチャーディレクトリ内のバージョンをスキャンしています…"
+    },
+    "liMsgBadRoot": {
+      "source": "en",
+      "zh": "请输入或浏览选择一个有效的启动器根目录。",
+      "en": "Enter or browse to a valid existing launcher root directory.",
+      "ja": "有効なランチャーのルートディレクトリを指定してください。"
+    },
+    "liMsgNoneFound": {
+      "source": "en",
+      "zh": "未在该目录下检测到 Prism Launcher 实例或 PCL / .minecraft 版本。",
+      "en": "No Prism Launcher instances or PCL/.minecraft versions were found in this directory.",
+      "ja": "このディレクトリに Prism インスタンスまたは PCL/.minecraft バージョンが見つかりませんでした。"
+    },
+    "liMsgFoundFmt": {
+      "source": "en",
+      "zh": "已检测到 %u 个可导入的版本 / 实例。",
+      "en": "Found %u importable versions/instances.",
+      "ja": "%u 件の導入可能なバージョン / インスタンスが見つかりました。"
+    },
+    "liMsgImportStart": {
+      "source": "en",
+      "zh": "正在导入完整版本包…",
+      "en": "Importing complete version package...",
+      "ja": "完全パッケージを導入しています…"
+    },
+    "liMsgCopyLibs": {
+      "source": "en",
+      "zh": "正在从源启动器复制版本依赖库与游戏资源…",
+      "en": "Copying version libraries and assets from source launcher...",
+      "ja": "元のランチャーからライブラリとアセットをコピーしています…"
+    },
+    "liMsgCopyData": {
+      "source": "en",
+      "zh": "正在复制模组、配置、材质与存档…",
+      "en": "Copying mods, configs, resource packs and saves...",
+      "ja": "Mod・設定・リソースパック・セーブデータをコピーしています…"
+    },
+    "liMsgImportDone": {
+      "source": "en",
+      "zh": "完整版本包导入完成！可在「已安装」中直接切换并启动。",
+      "en": "Complete version package imported! Switch to Installed to launch.",
+      "ja": "完全パッケージの導入が完了しました。「導入済み」から起動できます。"
+    },
+    "liMsgImportFail": {
+      "source": "en",
+      "zh": "导入完整版本包失败，原启动器文件未被修改。",
+      "en": "Failed to import version package. Source launcher was not modified.",
+      "ja": "導入に失敗しました。元のランチャーは変更されていません。"
+    },
+    "liMsgNeedSelect": {
+      "source": "en",
+      "zh": "请先在列表中选择要导入的版本或实例。",
+      "en": "Select a version or instance from the list first.",
+      "ja": "先にリストから導入するバージョンを選択してください。"
+    },
+    "liMsgCancel": {
+      "source": "en",
+      "zh": "已取消导入完整包。",
+      "en": "Complete package import cancelled.",
+      "ja": "完全パッケージの導入をキャンセルしました。"
+    },
+    "peMsgBundle": {
+      "source": "zh",
+      "zh": "正在打包启动器、游戏核心、依赖库与资源…",
+      "en": "Bundling launcher, game core, libraries and assets...",
+      "ja": "ランチャー本体・ゲーム・ライブラリ・アセットをまとめています…"
     }
   }
 }

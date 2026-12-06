@@ -1,5 +1,5 @@
 ; Original bounded ZIP/store writer. Caller owns the CREATE_NEW temporary path.
-EZ_MAX = 16384
+EZ_MAX = 24576
 EZ_REC = 1552
 EZ_NAME = 16
 EZ_WNAME = 528
@@ -137,6 +137,24 @@ proc EzWrite uses ebx esi edi,data,bytes
  ret
 .bad:
  mov [ezFailed],1
+ xor eax,eax
+ ret
+endp
+; Non-failing duplicate check used when bundling libraries/assets that may share paths/hashes.
+proc ExZipHasEntry uses esi edi,nameA
+ cmp [ezHandle],-1
+ je .no
+ cmp [ezCount],0
+ je .no
+ invoke MultiByteToWideChar,65001,8,[nameA],-1,ezNameW,512
+ test eax,eax
+ jz .no
+ stdcall PkNameIndex,ezNames,[ezCount],ezNameW,0
+ test eax,eax
+ jz .no
+ mov eax,1
+ ret
+.no:
  xor eax,eax
  ret
 endp
@@ -283,7 +301,7 @@ proc ExZipAddFile uses ebx esi edi,nameA,sourceW
  mov [source],-1
  mov [result],0
  ; OPEN_REPARSE_POINT + handle attributes rejects swapped symbolic links.
- invoke CreateFileW,[sourceW],GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL+00200000h,0
+ invoke CreateFileW,[sourceW],GENERIC_READ,FILE_SHARE_READ+4,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL+00200000h,0
  cmp eax,-1
  je .bad
  mov [source],eax
