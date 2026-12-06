@@ -952,6 +952,15 @@ start:
     stdcall PackDeletePermanent,peRootW,.nPermLeafW
     test eax,eax
     jz .nFail277
+    ; 4. PackResolveBestVersion MUST upgrade stale vanilla '1.20.1' to '1.20.1-forge-47.4.13'
+    invoke lstrcpyW,pePathW,peRootW
+    invoke lstrcatW,pePathW,.nResolveSubW
+    stdcall PackResolveBestVersion,pePathW,.id,peVersionA
+    test eax,eax
+    jz .nFail278
+    invoke lstrcmpA,peVersionA,.nExpForgeIdA
+    test eax,eax
+    jnz .nFail279
     jmp .success
 .nFail271: invoke ExitProcess,271
 .nFail272: invoke ExitProcess,272
@@ -960,11 +969,15 @@ start:
 .nFail275: invoke ExitProcess,275
 .nFail276: invoke ExitProcess,276
 .nFail277: invoke ExitProcess,277
+.nFail278: invoke ExitProcess,278
+.nFail279: invoke ExitProcess,279
 .nBadDotW du '.offset-pack-trash',0
 .nBadTravW du '..\escape',0
 .nNoMarkerW du 'NotAModpack',0
 .nTrashLeafW du 'TrashPack',0
 .nPermLeafW du 'PermPack',0
+.nResolveSubW du '\ResolvePack',0
+.nExpForgeIdA db '1.20.1-forge-47.4.13',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -2043,6 +2056,22 @@ def run_tests(work):
     (n_inst2 / "TrashPack/mods").mkdir(parents=True)
     (n_inst2 / "TrashPack/.offset-pack.json").write_text('{"name":"TrashPack","version":"1.20.1","complete":true}')
     (n_inst2 / "TrashPack/mods/t2.jar").write_bytes(b"trash-mod-2")
+    # ResolvePack: has BOTH vanilla '1.20.1' AND modern Forge '1.20.1-forge-47.4.13' (fmlloader only)
+    # PackResolveBestVersion(ResolvePack, "1.20.1") MUST auto-upgrade to "1.20.1-forge-47.4.13"!
+    rp = n_inst / "ResolvePack"
+    (rp / "versions/1.20.1").mkdir(parents=True)
+    (rp / "versions/1.20.1/1.20.1.jar").write_bytes(b"PK\x03\x04van")
+    (rp / "versions/1.20.1/1.20.1.json").write_text(json.dumps({
+        "id": "1.20.1", "mainClass": "net.minecraft.client.main.Main",
+        "arguments": {"game": [], "jvm": []}, "libraries": [],
+    }))
+    (rp / "versions/1.20.1-forge-47.4.13").mkdir(parents=True)
+    (rp / "versions/1.20.1-forge-47.4.13/1.20.1-forge-47.4.13.jar").write_bytes(b"PK\x03\x04fg")
+    (rp / "versions/1.20.1-forge-47.4.13/1.20.1-forge-47.4.13.json").write_text(json.dumps({
+        "id": "1.20.1-forge-47.4.13", "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "arguments": {"game": ["--fml.mcVersion", "1.20.1", "--fml.forgeVersion", "47.4.13"], "jvm": []},
+        "libraries": [{"name": "net.minecraftforge:fmlloader:1.20.1-47.4.13"}],
+    }))
     res_n = subprocess.run([exe], cwd=work, timeout=60, env=dict(
         os.environ,
         PACK_TEST_MODE="N",

@@ -29,6 +29,11 @@ proc ShowHomeVersion
  local nameW[128]:WORD
  mov word [nameW],0
  invoke MultiByteToWideChar,65001,8,selectedVersion,-1,addr nameW,128
+ invoke SendMessageW,[hVersion],CB_FINDSTRINGEXACT,-1,addr nameW
+ cmp eax,CB_ERR
+ je .setTxt
+ invoke SendMessageW,[hVersion],CB_SETCURSEL,eax,0
+.setTxt:
  invoke SetWindowTextW,[hVersion],addr nameW
  ret
 endp

@@ -91,9 +91,18 @@ liKeyNatWin      db 'natives-windows',0
 liKeyNatWin64    db 'natives-windows-64',0
 liPatchGame      db 'game',0
 liPatchFabric    db 'fabric',0
+liPatchFabric2   db 'fabric-loader',0
 liPatchForge     db 'forge',0
 liPatchNeo       db 'neoforge',0
 liPatchQuilt     db 'quilt',0
+liPatchQuilt2    db 'quilt-loader',0
+liLoaderTagFabA  db 'fabric',0
+liLoaderTagFgA   db 'forge',0
+liLoaderTagNeoA  db 'neoforge',0
+liLoaderTagQtA   db 'quilt',0
+liLoaderTagsA    dd 0,liLoaderTagFabA,liLoaderTagFgA,liLoaderTagNeoA,liLoaderTagQtA
+liFmtLoaderIdA   db '%s-%s-%s',0
+liFmtLoaderNoVA  db '%s-%s',0
 liCfgInstDir     db 'InstanceDir=',0
 liFlagMcA        db '--fml.mcVersion',0
 liFlagMcpA       db '--fml.mcpVersion',0
@@ -984,6 +993,9 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  invoke lstrcmpiA,liTmpA,liPatchFabric
  test eax,eax
  jz .pSet
+ invoke lstrcmpiA,liTmpA,liPatchFabric2
+ test eax,eax
+ jz .pSet
  mov ebx,2
  invoke lstrcmpiA,liTmpA,liPatchForge
  test eax,eax
@@ -994,6 +1006,9 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  jz .pSet
  mov ebx,4
  invoke lstrcmpiA,liTmpA,liPatchQuilt
+ test eax,eax
+ jz .pSet
+ invoke lstrcmpiA,liTmpA,liPatchQuilt2
  test eax,eax
  jnz .nextPatch
 .pSet:
@@ -1047,7 +1062,7 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  ; Inspect libraries[] for Fabric/Forge/NeoForge/Quilt Maven coordinates
  stdcall JsonGet,[ctx],[root],liKeyLibraries
  test eax,eax
- jz .fallbackBase
+ jz .tryLcRead
  mov [list],eax
  stdcall JsonCount,[ctx],eax
  cmp eax,1024
@@ -2826,6 +2841,33 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  lea eax,[esi+LI_NAME_A]
  lea ebx,[esi+LI_BASE_A]
  stdcall LiMakeSafeVersionId,eax,ebx,packInstalledVersion
+ ; If name had no safe ASCII (e.g. Chinese folder name) and fell back to bare baseA while
+ ; a modloader is present, label the version id <base>-<loader>-<ver> instead of bare <base>!
+ mov esi,[rec]
+ mov edx,dword [esi+LI_LOADER_KIND]
+ test edx,edx
+ jz .idReady
+ cmp edx,4
+ ja .idReady
+ lea eax,[esi+LI_BASE_A]
+ invoke lstrcmpiA,packInstalledVersion,eax
+ test eax,eax
+ jnz .idReady
+ mov ecx,dword [liLoaderTagsA+edx*4]
+ lea ebx,[esi+LI_BASE_A]
+ lea eax,[esi+LI_LOADER_A]
+ cmp byte [eax],0
+ je .idNoVer
+ cinvoke wsprintfA,liTmp2A,liFmtLoaderIdA,ebx,ecx,eax
+ jmp .chkLoaderId
+.idNoVer:
+ cinvoke wsprintfA,liTmp2A,liFmtLoaderNoVA,ebx,ecx
+.chkLoaderId:
+ stdcall VsSafeId,liTmp2A
+ test eax,eax
+ jz .idReady
+ invoke lstrcpyA,packInstalledVersion,liTmp2A
+.idReady:
  invoke MultiByteToWideChar,65001,8,packInstalledVersion,-1,addr verIdW,128
  test eax,eax
  jz .fail

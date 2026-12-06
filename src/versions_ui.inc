@@ -156,6 +156,9 @@ proc VersionHubEnsureSelection uses ebx
     jne .loadNew
     invoke lstrcmpA,vmIdA,vUiTarget
     test eax,eax
+    jnz .loadNew
+    invoke lstrcmpiW,vmRootW,gameDir
+    test eax,eax
     jz .done
 .loadNew:
     stdcall VersionHubSelect,gameDir,vUiTarget

@@ -1660,6 +1660,11 @@
       "en": "Could not delete the modpack. Make sure Minecraft or another program is not using its files.",
       "ja": "Modパックを削除できませんでした。ゲームや他アプリが使用中でないか確認してください。"
     },
+    "sPackLocalRowFmt": {
+      "zh": "%s  ·  %s  ·  %u 个模组  [%s]",
+      "en": "%s  ·  %s  ·  %u mods  [%s]",
+      "ja": "%s  ·  %s  ·  %u Mod  [%s]"
+    },
     "sModSortRel": {
       "zh": "相关度",
       "en": "Relevance",

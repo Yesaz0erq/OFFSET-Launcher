@@ -922,6 +922,90 @@ proc PackFinishUI uses ebx esi
 .done:
  ret
 endp
+; Resolve the best launchable version inside packDirW:
+; Always prefers a standalone modloader profile (Forge/Fabric/NeoForge/Quilt) over an orphan
+; vanilla profile even if .offset-pack.json still references the vanilla version ID.
+proc PackResolveBestVersion uses ebx esi edi,packDirW,curVerA,outVerA
+ locals
+  find WIN32_FIND_DATAW
+  pat rw 1024
+  candA rb 128
+  fallbackA rb 128
+  rec rb VS_SIZE
+  fh dd ?
+  hasFallback dd ?
+ endl
+ mov [fh],-1
+ mov [hasFallback],0
+ mov byte [fallbackA],0
+ cmp [curVerA],0
+ je .scanAll
+ mov esi,[curVerA]
+ cmp byte [esi],0
+ je .scanAll
+ stdcall VsRead,[packDirW],esi,addr rec,1
+ test eax,eax
+ jz .scanAll
+ cmp dword [rec+VS_LOADER],0
+ je .saveCurVanilla
+ invoke lstrcpyA,[outVerA],esi
+ mov eax,1
+ ret
+.saveCurVanilla:
+ invoke lstrcpyA,addr fallbackA,esi
+ mov [hasFallback],1
+.scanAll:
+ invoke lstrlenW,[packDirW]
+ cmp eax,950
+ ja .useFallback
+ invoke lstrcpyW,addr pat,[packDirW]
+ invoke lstrcatW,addr pat,eVersions
+ invoke lstrcatW,addr pat,eGlob
+ invoke FindFirstFileW,addr pat,addr find
+ cmp eax,-1
+ je .useFallback
+ mov [fh],eax
+.loop:
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .next
+ cmp word [find.cFileName],'.'
+ je .next
+ invoke WideCharToMultiByte,65001,0,addr find.cFileName,-1,addr candA,128,0,0
+ test eax,eax
+ jz .next
+ stdcall VersionsSafeId,addr candA
+ test eax,eax
+ jz .next
+ stdcall VsRead,[packDirW],addr candA,addr rec,1
+ test eax,eax
+ jz .next
+ cmp dword [rec+VS_LOADER],0
+ je .chkFallback
+ invoke FindClose,[fh]
+ invoke lstrcpyA,[outVerA],addr candA
+ mov eax,1
+ ret
+.chkFallback:
+ cmp [hasFallback],0
+ jne .next
+ invoke lstrcpyA,addr fallbackA,addr candA
+ mov [hasFallback],1
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .loop
+ invoke FindClose,[fh]
+.useFallback:
+ cmp [hasFallback],0
+ je .none
+ invoke lstrcpyA,[outVerA],addr fallbackA
+ mov eax,1
+ ret
+.none:
+ xor eax,eax
+ ret
+endp
+
 proc PackScanLocal uses ebx esi edi
  locals
   find dd ?
@@ -929,6 +1013,9 @@ proc PackScanLocal uses ebx esi edi
   ctx dd ?
   root dd ?
   textLength dd ?
+  verW rw 128
+  rowW rw 512
+  modCnt dd ?
  endl
  mov [packLocalCount],0
  invoke SendMessageW,[hPackLocal],LB_RESETCONTENT,0,0
@@ -1000,6 +1087,12 @@ proc PackScanLocal uses ebx esi edi
  jne .freeContext
  stdcall VersionsSafeId,esi
  test eax,eax
+ jnz .resolveVer
+ mov byte [esi],0
+.resolveVer:
+ ; Upgrade vanilla/stale marker version to the pack's real modloader version if present.
+ stdcall PackResolveBestVersion,ebx,esi,esi
+ test eax,eax
  jz .freeContext
  stdcall PackUiVersionDir,ebx,esi
  test eax,eax
@@ -1020,7 +1113,11 @@ proc PackScanLocal uses ebx esi edi
  invoke MultiByteToWideChar,65001,8,packUiNameA,-1,edi,256
  test eax,eax
  jz .freeContext
- invoke SendMessageW,[hPackLocal],LB_ADDSTRING,0,edi
+ invoke MultiByteToWideChar,65001,0,esi,-1,addr verW,128
+ stdcall LiCountMods,ebx
+ mov [modCnt],eax
+ cinvoke wsprintfW,addr rowW,sPackLocalRowFmt,edi,addr verW,[modCnt],packFind.cFileName
+ invoke SendMessageW,[hPackLocal],LB_ADDSTRING,0,addr rowW
  inc [packLocalCount]
 .freeContext:
  stdcall JsonFree,[ctx]
@@ -1032,12 +1129,17 @@ proc PackScanLocal uses ebx esi edi
  jnz .next
 .close:
  invoke FindClose,[find]
- ; Auto-select the most recently imported pack (matching pkDestination) or index 0.
+ ; Auto-select the most recently imported pack (pkDestination), else currently active gameDir, else index 0.
  cmp [packLocalCount],0
  je .done
  xor ebx,ebx
- cmp word [pkDestination],0
+ mov edi,pkDestination
+ cmp word [edi],0
+ jne .tryFindTarget
+ mov edi,gameDir
+ cmp word [edi],0
  je .selRow
+.tryFindTarget:
  xor esi,esi
 .findDest:
  cmp esi,[packLocalCount]
@@ -1045,7 +1147,7 @@ proc PackScanLocal uses ebx esi edi
  mov eax,esi
  imul eax,2048
  add eax,packLocalDirs
- invoke lstrcmpiW,eax,pkDestination
+ invoke lstrcmpiW,eax,edi
  test eax,eax
  jnz .nextDest
  mov ebx,esi
@@ -1105,7 +1207,12 @@ proc PackUiVersionDir,rootW,idA
  ret
 endp
 
-proc PackActivateSelected uses ebx esi
+proc PackActivateSelected uses ebx esi edi
+ locals
+  verW rw 128
+  iniW rw 1536
+  isoModsW rw 1536
+ endl
  cmp [busy],0
  jne .done
  cmp [packLocalCount],0
@@ -1123,7 +1230,12 @@ proc PackActivateSelected uses ebx esi
  mov eax,ebx
  shl eax,7
  add eax,packLocalVersions
- stdcall PackUiVersionDir,esi,eax
+ mov edi,eax
+ ; Re-resolve to ensure a modloader version is always preferred over an orphan vanilla profile.
+ stdcall PackResolveBestVersion,esi,edi,edi
+ test eax,eax
+ jz .fail
+ stdcall PackUiVersionDir,esi,edi
  test eax,eax
  jz .fail
  invoke lstrcatW,packUiWide,packBackslash
@@ -1144,18 +1256,47 @@ proc PackActivateSelected uses ebx esi
  stdcall PackUiRegularFile,packUiWide
  test eax,eax
  jz .fail
+ ; Guard: if the pack has mods in <packDir>\mods\ while .offset-profile.ini has Isolate=1
+ ; pointing at an empty versions\<ver>\game\mods\, clear Isolate=0 so mods load on launch!
+ stdcall LiSubDirHasFiles,esi,liModsSubW
+ test eax,eax
+ jz .applyPack
+ invoke MultiByteToWideChar,65001,8,edi,-1,addr verW,128
+ test eax,eax
+ jz .applyPack
+ invoke lstrcpyW,addr iniW,esi
+ invoke lstrcatW,addr iniW,eVersions
+ invoke lstrcatW,addr iniW,addr verW
+ invoke lstrcpyW,addr isoModsW,addr iniW
+ invoke lstrcatW,addr iniW,vsIniSuffix
+ invoke GetPrivateProfileIntW,vsSection,vsKeyIsolate,0,addr iniW
+ cmp eax,1
+ jne .applyPack
+ invoke lstrcatW,addr isoModsW,vsGameSuffix
+ stdcall LiSubDirHasFiles,addr isoModsW,liModsSubW
+ test eax,eax
+ jnz .applyPack
+ invoke WritePrivateProfileStringW,vsSection,vsKeyIsolate,vsZero,addr iniW
+.applyPack:
  invoke lstrcpyW,gameDir,esi
  invoke SetWindowTextW,[hGameDir],gameDir
- mov eax,ebx
- shl eax,7
- add eax,packLocalVersions
- invoke lstrcpyA,selectedVersion,eax
+ invoke lstrcpyA,selectedVersion,edi
  mov [muCheckedCount],0
+ mov [vmActive],0
  stdcall EngineScanVersions,[hVersion]
  stdcall ShowHomeVersion
+ stdcall RefreshHomeVersionSettings
+ stdcall ModSyncSelectedProfile
  stdcall SaveSettings
  test eax,eax
- jz .done
+ jnz .goHome
+ ; Even if another draft setting failed SaveSettings, persist GameDirectory & Version
+ ; and switch cleanly to the selected modpack!
+ stdcall EnsureSettingsIni
+ invoke WritePrivateProfileStringW,sectionName,kGame,gameDir,iniPath
+ invoke MultiByteToWideChar,65001,0,selectedVersion,-1,addr verW,128
+ invoke WritePrivateProfileStringW,sectionName,kVersion,addr verW,iniPath
+.goHome:
  stdcall GoPage,0
  ret
 .fail:

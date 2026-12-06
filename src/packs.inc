@@ -3068,6 +3068,22 @@ proc PkInstallGame uses ebx esi edi
  stdcall EInstallLibraries
  mov ebx,eax
  stdcall ECleanup
+ test ebx,ebx
+ jz .retInstall
+ ; Remove the temporary orphan vanilla base folder (versions/<pkBase>) now that the
+ ; normalized modloader profile is 100% standalone, so the pack never offers an accidental
+ ; modless vanilla version in the launcher dropdown or version manager.
+ invoke lstrcmpiA,packInstalledVersion,pkBase
+ test eax,eax
+ jz .retInstall
+ invoke MultiByteToWideChar,65001,8,pkBase,-1,pkWide,512
+ test eax,eax
+ jz .retInstall
+ invoke lstrcpyW,pkPath,pkStage
+ invoke lstrcatW,pkPath,eVersions
+ invoke lstrcatW,pkPath,pkWide
+ stdcall LiRemoveTree,pkPath,0
+.retInstall:
  mov eax,ebx
  ret
 .plain:
