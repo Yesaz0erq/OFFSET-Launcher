@@ -72,7 +72,7 @@ liKeyVersion     db 'version',0
 liKeyInherits    db 'inheritsFrom',0
 liKeyOffsetBase  db 'offsetBase',0
 liKeyJar         db 'jar',0
-liKeyRuntime     db 'offsetRuntime',0
+liKeyRuntime     db 'offsetLoaderArtifacts',0
 liKeyMcArgs      db 'minecraftArguments',0
 liKeyArguments   db 'arguments',0
 liKeyJvm         db 'jvm',0
@@ -120,6 +120,11 @@ liFmtNeoLgLowA   db 'net/neoforged/lowcodelanguage/%s-%s/lowcodelanguage-%s-%s.j
 liFmtNeoLgMcA    db 'net/neoforged/mclanguage/%s-%s/mclanguage-%s-%s.jar',0
 liNatDashSuffixW du '-natives',0
 liHasNatives     dd 0
+liImportedMods   dd 0
+liUidNeoForge2   db 'net.neoforged.forge',0
+liIntermedA      db 'net.fabricmc:intermediary:',0
+liQuiltHashA     db 'org.quiltmc:hashed:',0
+liVanillaMainA   db 'net.minecraft.client.main.Main',0
 liFallbackIdA    db 'imported-mc',0
 liImportedPreA   db 'mc-',0
 
@@ -132,6 +137,7 @@ liMsgImportStart db 'Importing complete version package...',0
 liMsgCopyLibs    db 'Copying version libraries and assets from source launcher...',0
 liMsgCopyData    db 'Copying mods, configs, resource packs and saves...',0
 liMsgImportDone  db 'Complete version package imported! Switch to Installed to launch.',0
+liMsgImportDoneMods db 'Complete version package imported (%u mods) and activated! Ready to play.',0
 liMsgImportFail  db 'Failed to import version package. Source launcher was not modified.',0
 liMsgNeedSelect  db 'Select a version or instance from the list first.',0
 liMsgCancel      db 'Complete package import cancelled.',0
@@ -229,10 +235,159 @@ proc LiCleanRoot uses ebx esi edi,srcW,dstW
  mov word [edi+eax*2],0
  jmp .trimSlash
 .checkDir:
- stdcall VsDirectoryChain,[dstW],0
+ stdcall LiIsDir,[dstW]
  ret
 .bad:
  xor eax,eax
+ ret
+endp
+
+; Reparse-tolerant directory / file checks for read-only source launcher scanning
+; (works cleanly on OneDrive-synced Desktop/Documents folders and user junctions).
+proc LiIsDir,pathW
+ invoke GetFileAttributesW,[pathW]
+ cmp eax,-1
+ je .no
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jz .no
+ mov eax,1
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+proc LiIsFile,pathW
+ invoke GetFileAttributesW,[pathW]
+ cmp eax,-1
+ je .no
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jnz .no
+ mov eax,1
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+; Return 1 if dirW contains at least one non-hidden file or non-hidden subdirectory
+; (ignores empty folders and Prism's hidden .index metadata dir).
+proc LiDirHasFiles uses ebx esi edi,dirW
+ locals
+  find WIN32_FIND_DATAW
+  pat rw 1024
+  fh dd ?
+  found dd ?
+ endl
+ mov [fh],-1
+ mov [found],0
+ stdcall LiIsDir,[dirW]
+ test eax,eax
+ jz .done
+ invoke lstrlenW,[dirW]
+ cmp eax,950
+ ja .done
+ invoke lstrcpyW,addr pat,[dirW]
+ invoke lstrcatW,addr pat,liWildW
+ invoke FindFirstFileW,addr pat,addr find
+ cmp eax,-1
+ je .done
+ mov [fh],eax
+.loop:
+ cmp word [find.cFileName],'.'
+ je .next
+ mov [found],1
+ jmp .close
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .loop
+.close:
+ invoke FindClose,[fh]
+.done:
+ mov eax,[found]
+ ret
+endp
+
+; Return 1 if <dirW><subW> exists and contains at least one non-hidden entry.
+proc LiSubDirHasFiles,dirW,subW
+ local p[1024]:WORD
+ cmp [dirW],0
+ je .no
+ mov eax,[dirW]
+ cmp word [eax],0
+ je .no
+ invoke lstrlenW,[dirW]
+ cmp eax,900
+ ja .no
+ invoke lstrcpyW,addr p,[dirW]
+ invoke lstrcatW,addr p,[subW]
+ stdcall LiDirHasFiles,addr p
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+; Count non-hidden mod files inside <rootW>\mods (including one nested subfolder like mods/1.20.1).
+proc LiCountMods uses ebx esi edi,rootW
+ locals
+  find WIN32_FIND_DATAW
+  subFind WIN32_FIND_DATAW
+  modsDir rw 1024
+  pat rw 1024
+  subPat rw 1024
+  fh dd ?
+  sfh dd ?
+  cnt dd ?
+ endl
+ mov [fh],-1
+ mov [cnt],0
+ invoke lstrcpyW,addr modsDir,[rootW]
+ invoke lstrcatW,addr modsDir,liModsSubW
+ stdcall LiIsDir,addr modsDir
+ test eax,eax
+ jz .done
+ invoke lstrcpyW,addr pat,addr modsDir
+ invoke lstrcatW,addr pat,liWildW
+ invoke FindFirstFileW,addr pat,addr find
+ cmp eax,-1
+ je .done
+ mov [fh],eax
+.loop:
+ cmp word [find.cFileName],'.'
+ je .next
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jnz .subDir
+ inc [cnt]
+ jmp .next
+.subDir:
+ invoke lstrcpyW,addr subPat,addr modsDir
+ invoke lstrcatW,addr subPat,liSlashW
+ invoke lstrcatW,addr subPat,addr find.cFileName
+ invoke lstrcatW,addr subPat,liWildW
+ invoke FindFirstFileW,addr subPat,addr subFind
+ cmp eax,-1
+ je .next
+ mov [sfh],eax
+.subLoop:
+ cmp word [subFind.cFileName],'.'
+ je .subNext
+ test [subFind.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jnz .subNext
+ inc [cnt]
+.subNext:
+ invoke FindNextFileW,[sfh],addr subFind
+ test eax,eax
+ jnz .subLoop
+ invoke FindClose,[sfh]
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .loop
+ invoke FindClose,[fh]
+.done:
+ mov eax,[cnt]
  ret
 endp
 
@@ -302,7 +457,7 @@ proc LiHasSubDir,dirW,relW
  ja .no
  invoke lstrcpyW,addr p,[dirW]
  invoke lstrcatW,addr p,[relW]
- stdcall PackUiDirectory,addr p
+ stdcall LiIsDir,addr p
  ret
 .no:
  xor eax,eax
@@ -316,7 +471,7 @@ proc LiHasSubFile,dirW,relW
  ja .no
  invoke lstrcpyW,addr p,[dirW]
  invoke lstrcatW,addr p,[relW]
- stdcall PackUiRegularFile,addr p
+ stdcall LiIsFile,addr p
  ret
 .no:
  xor eax,eax
@@ -354,7 +509,7 @@ proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
  ja .done
  invoke lstrcpyW,addr mmcPath,[instDirW]
  invoke lstrcatW,addr mmcPath,liMmcJsonW
- stdcall PackUiRegularFile,addr mmcPath
+ stdcall LiIsFile,addr mmcPath
  test eax,eax
  jz .done
  stdcall EReadFile,addr mmcPath
@@ -436,6 +591,9 @@ proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
  invoke lstrcmpiA,liTmpA,pkUidNeo
  test eax,eax
  jz .setLoader
+ invoke lstrcmpiA,liTmpA,liUidNeoForge2
+ test eax,eax
+ jz .setLoader
  mov ebx,4
  invoke lstrcmpiA,liTmpA,pkUidQuilt
  test eax,eax
@@ -465,7 +623,7 @@ proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
  invoke WideCharToMultiByte,65001,0,addr leafW,-1,liTmpA,128,0,0
  invoke lstrcpyW,addr cfgPath,[instDirW]
  invoke lstrcatW,addr cfgPath,liInstCfgW
- stdcall PackUiRegularFile,addr cfgPath
+ stdcall LiIsFile,addr cfgPath
  test eax,eax
  jz .populate
  stdcall EReadFile,addr cfgPath
@@ -499,16 +657,37 @@ proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
  invoke lstrcpyW,eax,[instDirW]
  lea eax,[edi+LI_VER_LEAF_W]
  invoke lstrcpyW,eax,addr leafW
- ; Data dir: prefer .minecraft if exists, else minecraft if exists, else .minecraft
+ ; Data dir: prefer whichever of .minecraft or minecraft actually contains mods (or files),
+ ; so an empty .minecraft dir never hides a populated minecraft\mods folder.
  lea esi,[edi+LI_DATA_DIR_W]
  invoke lstrcpyW,esi,[instDirW]
  invoke lstrcatW,esi,liDotMcW
- stdcall PackUiDirectory,esi
+ stdcall LiSubDirHasFiles,esi,liModsSubW
  test eax,eax
  jnz .dataReady
  invoke lstrcpyW,esi,[instDirW]
  invoke lstrcatW,esi,liAltMcW
- stdcall PackUiDirectory,esi
+ stdcall LiSubDirHasFiles,esi,liModsSubW
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liDotMcW
+ stdcall LiDirHasFiles,esi
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liAltMcW
+ stdcall LiDirHasFiles,esi
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liDotMcW
+ stdcall LiIsDir,esi
+ test eax,eax
+ jnz .dataReady
+ invoke lstrcpyW,esi,[instDirW]
+ invoke lstrcatW,esi,liAltMcW
+ stdcall LiIsDir,esi
  test eax,eax
  jnz .dataReady
  invoke lstrcpyW,esi,[instDirW]
@@ -555,8 +734,6 @@ proc LiScanPrismDir uses ebx esi edi,instRootW,cacheRootW
  stdcall LiCancelled
  test eax,eax
  jnz .close
- test [find.dwFileAttributes],400h
- jnz .adv
  test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
  jz .adv
  cmp word [find.cFileName],'.'
@@ -612,7 +789,7 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  invoke lstrcatW,addr jsonPath,liSlashW
  invoke lstrcatW,addr jsonPath,[leafW]
  invoke lstrcatW,addr jsonPath,liJsonExtW
- stdcall PackUiRegularFile,addr jsonPath
+ stdcall LiIsFile,addr jsonPath
  test eax,eax
  jz .done
  stdcall EReadFile,addr jsonPath
@@ -750,16 +927,59 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  stdcall JsonString,[ctx],eax,liTmpA,512
  test eax,eax
  jz .nextLib
+ cmp byte [baseA],0
+ jne .chkLibLoader
+ mov esi,liIntermedA
+ stdcall VsPrefix,liTmpA,esi
+ test eax,eax
+ jnz .copyIntermedBase
+ mov esi,liQuiltHashA
+ stdcall VsPrefix,liTmpA,esi
+ test eax,eax
+ jz .chkLibLoader
+.copyIntermedBase:
+ invoke lstrlenA,esi
+ lea esi,[liTmpA+eax]
+ lea edi,[baseA]
+ xor ecx,ecx
+.cpBase:
+ lodsb
+ test al,al
+ jz .endBase
+ cmp al,':'
+ je .endBase
+ cmp ecx,62
+ jae .endBase
+ stosb
+ inc ecx
+ jmp .cpBase
+.endBase:
+ mov byte [edi],0
+.chkLibLoader:
  xor ebx,ebx
 .prefLoop:
  cmp ebx,4
- jae .nextLib
+ jae .chkModernForgeLib
  mov esi,[pePrefixes+ebx*4]
  stdcall VsPrefix,liTmpA,esi
  test eax,eax
  jnz .foundLibLoader
  inc ebx
  jmp .prefLoop
+.chkModernForgeLib:
+ ; Modern Forge (1.17-1.20.1+) uses net.minecraftforge:fmlloader:<mc>-<forge>
+ mov esi,vsForgeFmlA
+ mov ebx,1
+ stdcall VsPrefix,liTmpA,esi
+ test eax,eax
+ jnz .foundLibLoader
+ ; Legacy NeoForge 1.20.1 (47.1.x) uses net.neoforged:forge:<mc>-<ver>
+ mov esi,vsNeoLegacyA
+ mov ebx,2
+ stdcall VsPrefix,liTmpA,esi
+ test eax,eax
+ jnz .foundLibLoader
+ jmp .nextLib
 .foundLibLoader:
  invoke lstrlenA,esi
  lea esi,[liTmpA+eax]
@@ -780,6 +1000,31 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  mov byte [edi],0
  inc ebx
  mov [loaderKind],ebx
+ cmp byte [baseA],0
+ jne .stripPrefix
+ cmp word [loaderA],'1.'
+ jne .stripPrefix
+ lea esi,[loaderA]
+ lea edi,[baseA]
+ xor ecx,ecx
+.inferBase:
+ lodsb
+ test al,al
+ jz .noInferBase
+ cmp al,'-'
+ je .doneInferBase
+ cmp ecx,62
+ jae .noInferBase
+ stosb
+ inc ecx
+ jmp .inferBase
+.doneInferBase:
+ test ecx,ecx
+ jz .noInferBase
+ mov byte [edi],0
+ jmp .stripPrefix
+.noInferBase:
+ mov byte [baseA],0
  jmp .stripPrefix
 .nextLib:
  inc [idx]
@@ -807,32 +1052,42 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  stdcall JsonString,[ctx],eax,addr baseA,64
 .detectDataDir:
  ; Determine whether this version has isolated game data or uses shared .minecraft root.
+ ; Always prefer a directory whose mods/ folder actually contains files over empty folders!
  mov [isolated],1
  invoke lstrcpyW,liTmpPathW,[verDirW]
  invoke lstrcatW,liTmpPathW,liGameSubW
- stdcall PackUiDirectory,liTmpPathW
+ stdcall LiSubDirHasFiles,liTmpPathW,liModsSubW
  test eax,eax
  jnz .dataFound
- ; Check standard PCL / HMCL version isolation directories inside verDirW
- stdcall LiHasSubDir,[verDirW],liModsSubW
+ stdcall LiSubDirHasFiles,[verDirW],liModsSubW
  test eax,eax
  jnz .useVerDir
- stdcall LiHasSubDir,[verDirW],liConfigSubW
+ ; If verDir has no mod files, check shared .minecraft\mods before falling back to empty folders!
+ stdcall LiSubDirHasFiles,[mcRootW],liModsSubW
+ test eax,eax
+ jnz .useSharedMc
+ ; No mods in either location: check <ver>\game, then <ver> data dirs/files, then shared .minecraft.
+ invoke lstrcpyW,liTmpPathW,[verDirW]
+ invoke lstrcatW,liTmpPathW,liGameSubW
+ stdcall LiIsDir,liTmpPathW
+ test eax,eax
+ jnz .dataFound
+ stdcall LiSubDirHasFiles,[verDirW],liConfigSubW
  test eax,eax
  jnz .useVerDir
- stdcall LiHasSubDir,[verDirW],liSavesSubW
+ stdcall LiSubDirHasFiles,[verDirW],liSavesSubW
  test eax,eax
  jnz .useVerDir
- stdcall LiHasSubDir,[verDirW],liResSubW
+ stdcall LiSubDirHasFiles,[verDirW],liResSubW
  test eax,eax
  jnz .useVerDir
- stdcall LiHasSubDir,[verDirW],liShaderSubW
+ stdcall LiSubDirHasFiles,[verDirW],liShaderSubW
  test eax,eax
  jnz .useVerDir
  stdcall LiHasSubFile,[verDirW],liOptionsSubW
  test eax,eax
  jnz .useVerDir
- ; Not isolated: use shared mcRootW if provided
+.useSharedMc:
  cmp [mcRootW],0
  je .useVerDir
  mov esi,[mcRootW]
@@ -909,8 +1164,6 @@ proc LiScanPclDir uses ebx esi edi,verRootW,mcRootW
  stdcall LiCancelled
  test eax,eax
  jnz .close
- test [find.dwFileAttributes],400h
- jnz .adv
  test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
  jz .adv
  cmp word [find.cFileName],'.'
@@ -946,7 +1199,7 @@ proc LiReadPrismCustomInstDir uses ebx esi edi,cfgPathW,baseRootW,outDirW
  endl
  mov [text],0
  mov [ok],0
- stdcall PackUiRegularFile,[cfgPathW]
+ stdcall LiIsFile,[cfgPathW]
  test eax,eax
  jz .done
  stdcall EReadFile,[cfgPathW]
@@ -991,6 +1244,19 @@ proc LiReadPrismCustomInstDir uses ebx esi edi,cfgPathW,baseRootW,outDirW
  invoke MultiByteToWideChar,65001,0,addr valA,-1,addr valW,512
  test eax,eax
  jz .done
+ ; Normalize '/' to '\' (Prism Qt cfg writes forward slashes on Windows)
+ lea esi,[valW]
+.normSl:
+ mov ax,[esi]
+ test ax,ax
+ jz .normDone
+ cmp ax,'/'
+ jne @f
+ mov word [esi],92
+@@:
+ add esi,2
+ jmp .normSl
+.normDone:
  ; Relative path -> prepend baseRootW
  cmp word [valW+2],':'
  je .abs
@@ -1001,7 +1267,7 @@ proc LiReadPrismCustomInstDir uses ebx esi edi,cfgPathW,baseRootW,outDirW
 .abs:
  invoke lstrcpyW,[outDirW],addr valW
 .check:
- stdcall PackUiDirectory,[outDirW]
+ stdcall LiIsDir,[outDirW]
  mov [ok],eax
 .done:
  stdcall FreeMem,[text]
@@ -1028,7 +1294,7 @@ proc LiScanRoot uses ebx esi edi,rawRootW
  ; 1. Prism / MultiMC root (<root>\instances)
  invoke lstrcpyW,addr probe,liScanRootW
  invoke lstrcatW,addr probe,liInstancesW
- stdcall PackUiDirectory,addr probe
+ stdcall LiIsDir,addr probe
  test eax,eax
  jz .tryPrismCfg
  stdcall LiScanPrismDir,addr probe,liScanRootW
@@ -1084,7 +1350,7 @@ proc LiScanRoot uses ebx esi edi,rawRootW
  invoke lstrcatW,addr parent,liDotMcW
  invoke lstrcpyW,addr probe,addr parent
  invoke lstrcatW,addr probe,liVersionsW
- stdcall PackUiDirectory,addr probe
+ stdcall LiIsDir,addr probe
  test eax,eax
  jz .tryMcRoot
  stdcall LiScanPclDir,addr probe,addr parent
@@ -1096,7 +1362,7 @@ proc LiScanRoot uses ebx esi edi,rawRootW
  ; 5. Direct .minecraft directory (<root>\versions)
  invoke lstrcpyW,addr probe,liScanRootW
  invoke lstrcatW,addr probe,liVersionsW
- stdcall PackUiDirectory,addr probe
+ stdcall LiIsDir,addr probe
  test eax,eax
  jz .trySingleVersion
  stdcall LiScanPclDir,addr probe,liScanRootW
@@ -1139,12 +1405,12 @@ proc LiScanRoot uses ebx esi edi,rawRootW
  ret
 endp
 
-; Copy one regular file if destination does not yet exist (symlink-safe).
+; Copy one regular file if destination does not yet exist (OneDrive-safe).
 proc LiCopyMissingFile uses ebx esi edi,srcW,dstW
  locals
   parent rw 1024
  endl
- stdcall PackUiRegularFile,[srcW]
+ stdcall LiIsFile,[srcW]
  test eax,eax
  jz .bad
  invoke GetFileAttributesW,[dstW]
@@ -1260,12 +1526,12 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  endl
  mov [fh],-1
  mov [ok],0
- cmp [depth],32
+ cmp [depth],20
  ja .done
  stdcall LiCancelled
  test eax,eax
  jnz .done
- stdcall PackUiDirectory,[srcDirW]
+ stdcall LiIsDir,[srcDirW]
  test eax,eax
  jz .emptyOk
  invoke lstrlenW,[srcDirW]
@@ -1300,8 +1566,19 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  cmp word [find.cFileName+4],0
  je .next
 .chkSkip:
- test [find.dwFileAttributes],400h ; skip symlinks / junctions
- jnz .next
+ ; Allow OneDrive cloud files/folders and top-level junctions (e.g. symlinked mods/);
+ ; only skip deep symlink/mount-point directories to prevent cycles.
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .skipFileChk
+ test [find.dwFileAttributes],400h
+ jz .skipFileChk
+ cmp [depth],2
+ jb .skipFileChk
+ cmp [find.dwReserved0],0A000000Ch
+ je .next
+ cmp [find.dwReserved0],0A0000003h
+ je .next
+.skipFileChk:
  stdcall PeSkipName,addr find.cFileName
  test eax,eax
  jnz .next
@@ -1529,7 +1806,7 @@ proc LiCopyVersionNatives uses ebx esi edi,srcVerDirW,leafW,dstVerDirW
  ; Try <srcVerDir>\offset-natives first
  invoke lstrcpyW,addr srcNat,[srcVerDirW]
  invoke lstrcatW,addr srcNat,eNativesSuffix
- stdcall PackUiDirectory,addr srcNat
+ stdcall LiIsDir,addr srcNat
  test eax,eax
  jnz .doCopy
  ; Try <srcVerDir>\<leaf>-natives (PCL / HMCL / Vanilla naming)
@@ -1537,7 +1814,7 @@ proc LiCopyVersionNatives uses ebx esi edi,srcVerDirW,leafW,dstVerDirW
  invoke lstrcatW,addr srcNat,liSlashW
  invoke lstrcatW,addr srcNat,[leafW]
  invoke lstrcatW,addr srcNat,liNatDashSuffixW
- stdcall PackUiDirectory,addr srcNat
+ stdcall LiIsDir,addr srcNat
  test eax,eax
  jz .none
 .doCopy:
@@ -1783,12 +2060,14 @@ proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstSt
  ret
 endp
 
-; Check if a PCL/.minecraft version folder is directly standalone-launchable by OFFSET
-; (no inheritsFrom, modern arguments, mainClass, all allowed libraries have downloads.artifact.path,
-; and <ver>.jar exists).
-proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
+; Check if a PCL/.minecraft version folder is directly standalone-launchable by OFFSET.
+; Rejects unmerged HMCL/PCL2 patches[] profiles whose top-level mainClass is still Vanilla
+; when a modloader was detected, so LiImportIndex installs the real modloader cleanly!
+proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW,expectedLoaderKind
  locals
   pathW rw 1024
+  mainA rb 256
+  libNameA rb 256
   text dd ?
   ctx dd ?
   root dd ?
@@ -1796,17 +2075,21 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
   cnt dd ?
   idx dd ?
   lib dd ?
+  needTopLoader dd ?
+  hasTopLoader dd ?
   ok dd ?
  endl
  mov [text],0
  mov [ctx],0
+ mov [needTopLoader],0
+ mov [hasTopLoader],0
  mov [ok],0
  ; Must have <ver>.jar
  invoke lstrcpyW,addr pathW,[verDirW]
  invoke lstrcatW,addr pathW,liSlashW
  invoke lstrcatW,addr pathW,[leafW]
  invoke lstrcatW,addr pathW,liJarExtW
- stdcall PackUiRegularFile,addr pathW
+ stdcall LiIsFile,addr pathW
  test eax,eax
  jz .done
  ; Open <ver>.json
@@ -1841,23 +2124,70 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
  stdcall JsonGet,[ctx],[root],liKeyMain
  test eax,eax
  jz .done
+ stdcall JsonString,[ctx],eax,addr mainA,256
+ test eax,eax
+ jz .done
+ ; Critical: if a modloader was detected (e.g. via HMCL/PCL2 patches[]) yet top-level
+ ; mainClass is still Vanilla net.minecraft.client.main.Main, this profile is NOT merged!
+ ; Must return 0 so LiImportIndex installs the real Forge/Fabric/NeoForge/Quilt loader.
+ cmp [expectedLoaderKind],0
+ je .chkLibs
+ invoke lstrcmpiA,addr mainA,liVanillaMainA
+ test eax,eax
+ jz .done
+ ; If HMCL/PCL2 patches[] is present alongside a modloader, require top-level
+ ; libraries or --fml.* flags to actually contain the merged modloader (not vanilla-only).
+ stdcall JsonGet,[ctx],[root],liKeyPatches
+ test eax,eax
+ jz .chkLibs
+ mov [needTopLoader],1
+.chkLibs:
  ; Every allowed library must have downloads.artifact.path, classifiers, or a valid Maven name
  stdcall JsonGet,[ctx],[root],liKeyLibraries
  test eax,eax
  jz .done
  mov [list],eax
  stdcall JsonCount,[ctx],eax
+ test eax,eax
+ jz .done
  mov [cnt],eax
  mov [idx],0
 .libLoop:
  mov eax,[idx]
  cmp eax,[cnt]
- jae .good
+ jae .verifyTopLoader
  stdcall JsonAt,[ctx],[list],eax
  mov [lib],eax
  stdcall EAllowed,[ctx],eax
  test eax,eax
  jz .nextLib
+ cmp [needTopLoader],0
+ je .chkLibShape
+ cmp [hasTopLoader],0
+ jne .chkLibShape
+ stdcall JsonGet,[ctx],[lib],liKeyName
+ stdcall JsonString,[ctx],eax,addr libNameA,256
+ test eax,eax
+ jz .chkLibShape
+ xor ebx,ebx
+.topPrefLoop:
+ cmp ebx,4
+ jae .topModernForge
+ stdcall VsPrefix,addr libNameA,dword [pePrefixes+ebx*4]
+ test eax,eax
+ jnz .markTopLoader
+ inc ebx
+ jmp .topPrefLoop
+.topModernForge:
+ stdcall VsPrefix,addr libNameA,vsForgeFmlA
+ test eax,eax
+ jnz .markTopLoader
+ stdcall VsPrefix,addr libNameA,vsNeoLegacyA
+ test eax,eax
+ jz .chkLibShape
+.markTopLoader:
+ mov [hasTopLoader],1
+.chkLibShape:
  stdcall JsonGet,[ctx],[lib],liKeyDownloads
  test eax,eax
  jz .chkNameOnly
@@ -1881,6 +2211,20 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
 .nextLib:
  inc [idx]
  jmp .libLoop
+.verifyTopLoader:
+ cmp [needTopLoader],0
+ je .good
+ cmp [hasTopLoader],0
+ jne .good
+ if defined OFFSET_LOADER_CHANGE
+ stdcall LcGameFlag,[ctx],liFlagForgeA,addr libNameA
+ test eax,eax
+ jnz .good
+ stdcall LcGameFlag,[ctx],liFlagNeoA,addr libNameA
+ test eax,eax
+ jnz .good
+ end if
+ jmp .done
 .good:
  mov [ok],1
 .done:
@@ -2204,7 +2548,7 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  jne .loaderInstall
  lea eax,[esi+LI_SRC_DIR_W]
  lea ebx,[esi+LI_VER_LEAF_W]
- stdcall LiCheckDirectStandalone,eax,ebx
+ stdcall LiCheckDirectStandalone,eax,ebx,dword [esi+LI_LOADER_KIND]
  test eax,eax
  jz .loaderInstall
  ; ---- Direct complete standalone import (100% offline-capable!) ----
@@ -2335,6 +2679,57 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  stdcall LiCopyTree,eax,pkStage,ebx,0
  test eax,eax
  jz .fail
+ ; Safety net: if pkStage\mods has no files yet, check alternate mod locations
+ ; (PCL isolated ver\mods, ver\game\mods, shared .minecraft\mods, Prism .minecraft/minecraft\mods)
+ stdcall LiSubDirHasFiles,pkStage,liModsSubW
+ test eax,eax
+ jnz .modsChecked
+ mov esi,[rec]
+ cmp dword [esi+LI_TYPE],LI_TYPE_PRISM
+ jne .chkPclMods
+ lea eax,[esi+LI_SRC_DIR_W]
+ invoke lstrcpyW,liTmpPathW,eax
+ invoke lstrcatW,liTmpPathW,liAltMcW
+ invoke lstrcatW,liTmpPathW,liModsSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jnz .copyFallbackMods
+ lea eax,[esi+LI_SRC_DIR_W]
+ invoke lstrcpyW,liTmpPathW,eax
+ invoke lstrcatW,liTmpPathW,liDotMcW
+ invoke lstrcatW,liTmpPathW,liModsSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jnz .copyFallbackMods
+ jmp .modsChecked
+.chkPclMods:
+ lea eax,[esi+LI_SRC_DIR_W]
+ invoke lstrcpyW,liTmpPathW,eax
+ invoke lstrcatW,liTmpPathW,liModsSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jnz .copyFallbackMods
+ lea eax,[esi+LI_SRC_DIR_W]
+ invoke lstrcpyW,liTmpPathW,eax
+ invoke lstrcatW,liTmpPathW,liGameSubW
+ invoke lstrcatW,liTmpPathW,liModsSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jnz .copyFallbackMods
+ cmp word [liCacheRootW],0
+ je .modsChecked
+ invoke lstrcpyW,liTmpPathW,liCacheRootW
+ invoke lstrcatW,liTmpPathW,liModsSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jz .modsChecked
+.copyFallbackMods:
+ invoke lstrcpyW,liTmpPath2W,pkStage
+ invoke lstrcatW,liTmpPath2W,liModsSubW
+ stdcall LiCopyTree,liTmpPathW,liTmpPath2W,0,0
+.modsChecked:
+ stdcall LiCountMods,pkStage
+ mov [liImportedMods],eax
  stdcall LiCancelled
  test eax,eax
  jnz .cancel
@@ -2344,7 +2739,12 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  jz .fail
  mov [ok],1
  mov [liResult],1
- stdcall SetStatusA,liMsgImportDone
+ mov eax,liMsgImportDoneMods
+ if defined OFFSET_I18N
+ stdcall LangTrA,eax
+ end if
+ cinvoke wsprintfA,liStatusBufA,eax,[liImportedMods]
+ stdcall SetStatusA,liStatusBufA
  jmp .restore
 .cancel:
  stdcall SetStatusA,liMsgCancel

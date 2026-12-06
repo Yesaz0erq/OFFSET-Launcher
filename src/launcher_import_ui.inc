@@ -239,6 +239,21 @@ proc LiUiFinish
  jne .done
  cmp [packUiResult],1
  jne .done
+ ; Auto-activate the newly imported complete pack so Play / Versions / Mods
+ ; immediately point at the imported instance and display all its mods!
+ cmp word [pkDestination],0
+ je .showLocal
+ cmp byte [packInstalledVersion],0
+ je .showLocal
+ invoke lstrcpyW,gameDir,pkDestination
+ invoke SetWindowTextW,[hGameDir],gameDir
+ invoke lstrcpyA,selectedVersion,packInstalledVersion
+ mov [muCheckedCount],0
+ stdcall EngineScanVersions,[hVersion]
+ stdcall ShowHomeVersion
+ stdcall SaveSettings
+ stdcall RefreshHomeVersionSettings
+.showLocal:
  mov [packTab],1
  stdcall PackScanLocal
  stdcall SyncPage

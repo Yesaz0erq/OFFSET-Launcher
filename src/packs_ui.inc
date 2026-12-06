@@ -1126,6 +1126,7 @@ proc PackActivateSelected uses ebx esi
  shl eax,7
  add eax,packLocalVersions
  invoke lstrcpyA,selectedVersion,eax
+ mov [muCheckedCount],0
  stdcall EngineScanVersions,[hVersion]
  stdcall ShowHomeVersion
  stdcall SaveSettings

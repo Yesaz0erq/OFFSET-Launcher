@@ -54,6 +54,8 @@ start:
     je .launcherImportCheck
     cmp eax,'L'-'0'
     je .deleteLaunchCompatCheck
+    cmp eax,'M'-'0'
+    je .modImportFixesCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -833,6 +835,94 @@ start:
 .legPlayerA db 'LegacyPlayer',0
 .legVerA db '1.12.2-forge-14.23.5.2860',0
 .expLibDirA db 'libraries',0
+.modImportFixesCheck:
+    ; Mode M: Modern Forge fmlloader detection (VsMetadata + LcReadVersion + LiInspectPclVersion),
+    ; unmerged HMCL patches[] rejection, PCL shared .minecraft/mods over empty ver/mods,
+    ; Prism empty .minecraft/ vs populated minecraft/mods/ + net.neoforged.forge, and [liImportedMods].
+    ; 1. Modern Forge (fmlloader only, NO net.minecraftforge:forge:) -> VsLoad MUST see loader=2 (Forge)!
+    stdcall VsLoad,peRootW,.mVsVerA
+    test eax,eax
+    jz .mFail251
+    cmp [vsLoaderKind],2
+    jne .mFail252
+    ; 2. Scan PCL root (peRootW) with Chinese folder + empty ver/mods + options.txt + shared .minecraft/mods (2 jars)
+    invoke lstrcpyW,packRoot,peRootW
+    invoke lstrcatW,packRoot,.mOutSubW
+    stdcall LiScanRoot,peRootW
+    test eax,eax
+    jz .mFail253
+    cmp [liDetectedKind],LI_TYPE_PCL
+    jne .mFail254
+    cmp [liCount],1
+    jne .mFail255
+    cmp dword [liItems+LI_LOADER_KIND],2
+    jne .mFail256
+    invoke lstrcmpA,liItems+LI_BASE_A,.id
+    test eax,eax
+    jnz .mFail257
+    invoke lstrcmpA,liItems+LI_LOADER_A,.mExpForgeA
+    test eax,eax
+    jnz .mFail258
+    cmp dword [liItems+LI_ISOLATED],0
+    jne .mFail259
+    ; Import it and verify [liImportedMods] == 2!
+    stdcall LiImportIndex,0,.mTargetNameW
+    test eax,eax
+    jz .mFail260
+    cmp [liImportedMods],2
+    jne .mFail261
+    ; 3. Unmerged HMCL patches[] profiles (peDestW = unmerged root with 2 test version dirs)
+    invoke lstrcpyW,pePathW,peDestW
+    invoke lstrcatW,pePathW,.mUnm1SubW
+    stdcall LiCheckDirectStandalone,pePathW,.mUnm1LeafW,2
+    test eax,eax
+    jnz .mFail262
+    invoke lstrcpyW,pePathW,peDestW
+    invoke lstrcatW,pePathW,.mUnm2SubW
+    stdcall LiCheckDirectStandalone,pePathW,.mUnm2LeafW,2
+    test eax,eax
+    jnz .mFail263
+    ; 4. Prism dual folder (empty .minecraft + populated minecraft/mods + net.neoforged.forge) in PACK_TEST_VERSION
+    invoke GetEnvironmentVariableW,.version,pePathW,2048
+    stdcall LiScanRoot,pePathW
+    test eax,eax
+    jz .mFail264
+    cmp [liDetectedKind],LI_TYPE_PRISM
+    jne .mFail265
+    cmp [liCount],1
+    jne .mFail266
+    cmp dword [liItems+LI_LOADER_KIND],3
+    jne .mFail267
+    stdcall LiSubDirHasFiles,liItems+LI_DATA_DIR_W,liModsSubW
+    test eax,eax
+    jz .mFail268
+    jmp .success
+.mFail251: invoke ExitProcess,251
+.mFail252: invoke ExitProcess,252
+.mFail253: invoke ExitProcess,253
+.mFail254: invoke ExitProcess,254
+.mFail255: invoke ExitProcess,255
+.mFail256: invoke ExitProcess,256
+.mFail257: invoke ExitProcess,257
+.mFail258: invoke ExitProcess,258
+.mFail259: invoke ExitProcess,259
+.mFail260: invoke ExitProcess,260
+.mFail261: invoke ExitProcess,261
+.mFail262: invoke ExitProcess,262
+.mFail263: invoke ExitProcess,263
+.mFail264: invoke ExitProcess,264
+.mFail265: invoke ExitProcess,265
+.mFail266: invoke ExitProcess,266
+.mFail267: invoke ExitProcess,267
+.mFail268: invoke ExitProcess,268
+.mVsVerA db 'modern-forge-1.20.1',0
+.mExpForgeA db '47.4.13',0
+.mOutSubW du '\..\m-imported',0
+.mTargetNameW du 'ModernForgeOut',0
+.mUnm1SubW du '\unmerged-vanilla-main',0
+.mUnm1LeafW du 'unmerged-vanilla-main',0
+.mUnm2SubW du '\unmerged-no-loader-libs',0
+.mUnm2LeafW du 'unmerged-no-loader-libs',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -1777,6 +1867,84 @@ def run_tests(work):
     arg_text = (compat_root / "versions" / leg_id / "offset-jvm.args").read_text(encoding="utf-8")
     assert "asm-all-5.2.jar" in arg_text, arg_text
     assert "-Djava.library.path=" in arg_text, arg_text
+
+    # 22. Mode M: Modern Forge fmlloader detection, HMCL unmerged patches[] rejection,
+    # PCL shared .minecraft/mods over empty ver/mods, Prism empty .minecraft/ vs populated minecraft/mods/.
+    m_pcl = work / "m-pcl-root"
+    m_ver = "modern-forge-1.20.1"
+    m_vdir = m_pcl / "versions" / m_ver
+    (m_vdir / "mods").mkdir(parents=True)  # EMPTY mods/ dir inside version folder!
+    (m_vdir / "options.txt").write_text("lang:zh_cn\n")  # leftover options.txt must NOT hide shared .minecraft/mods!
+    (m_pcl / "mods").mkdir(parents=True)
+    (m_pcl / "mods/shared-mod1.jar").write_bytes(b"PK\x03\x04mod1")
+    (m_pcl / "mods/shared-mod2.jar").write_bytes(b"PK\x03\x04mod2")
+    (m_pcl / "libraries/net/minecraftforge/fmlloader/1.20.1-47.4.13").mkdir(parents=True)
+    (m_pcl / "libraries/net/minecraftforge/fmlloader/1.20.1-47.4.13/fmlloader-1.20.1-47.4.13.jar").write_bytes(b"PK\x03\x04fmlloader")
+    (m_vdir / f"{m_ver}.jar").write_bytes(b"PK\x03\x04mc-modern-forge")
+    # Real Forge 1.20.1 layout: ONLY fmlloader in libraries[] + --fml.forgeVersion in arguments.game (NO net.minecraftforge:forge:!)
+    (m_vdir / f"{m_ver}.json").write_text(json.dumps({
+        "id": m_ver,
+        "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "arguments": {
+            "jvm": ["-cp", "${classpath}"],
+            "game": ["--fml.mcVersion", "1.20.1", "--fml.forgeVersion", "47.4.13"],
+        },
+        "libraries": [
+            {"name": "net.minecraftforge:fmlloader:1.20.1-47.4.13",
+             "downloads": {"artifact": {"path": "net/minecraftforge/fmlloader/1.20.1-47.4.13/fmlloader-1.20.1-47.4.13.jar"}}},
+        ],
+    }), encoding="utf-8")
+
+    # Unmerged HMCL patches[] test dirs
+    m_unm = work / "m-unmerged"
+    u1 = m_unm / "unmerged-vanilla-main"
+    u1.mkdir(parents=True)
+    (u1 / "unmerged-vanilla-main.jar").write_bytes(b"PK\x03\x04u1")
+    (u1 / "unmerged-vanilla-main.json").write_text(json.dumps({
+        "id": "unmerged-vanilla-main",
+        "mainClass": "net.minecraft.client.main.Main",
+        "arguments": {"game": [], "jvm": []},
+        "patches": [{"id": "game", "version": "1.20.1"}, {"id": "forge", "version": "47.4.13"}],
+        "libraries": [{"name": "com.example:vanilla-only:1.0"}],
+    }))
+    u2 = m_unm / "unmerged-no-loader-libs"
+    u2.mkdir(parents=True)
+    (u2 / "unmerged-no-loader-libs.jar").write_bytes(b"PK\x03\x04u2")
+    (u2 / "unmerged-no-loader-libs.json").write_text(json.dumps({
+        "id": "unmerged-no-loader-libs",
+        "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "arguments": {"game": [], "jvm": []},
+        "patches": [{"id": "game", "version": "1.20.1"}, {"id": "forge", "version": "47.4.13"}],
+        "libraries": [{"name": "com.example:vanilla-only:1.0"}],
+    }))
+
+    # Prism dual folder (empty .minecraft/ + populated minecraft/mods/ + net.neoforged.forge)
+    m_prism = work / "m-prism-dual"
+    mp_inst = m_prism / "instances/DualFolderPack"
+    (mp_inst / ".minecraft/mods/.index").mkdir(parents=True)  # empty except hidden .index
+    (mp_inst / "minecraft/mods").mkdir(parents=True)
+    (mp_inst / "minecraft/mods/prism-real-mod.jar").write_bytes(b"PK\x03\x04prism-mod")
+    (mp_inst / "mmc-pack.json").write_text(json.dumps({
+        "formatVersion": 1,
+        "components": [
+            {"uid": "net.minecraft", "version": "1.20.1"},
+            {"uid": "net.neoforged.forge", "version": "47.1.106"},
+        ],
+    }))
+
+    res_m = subprocess.run([exe], cwd=work, timeout=60, env=dict(
+        os.environ,
+        PACK_TEST_MODE="M",
+        PACK_TEST_ROOT=str(m_pcl),
+        PACK_TEST_ARCHIVE=str(m_unm),
+        PACK_TEST_VERSION=str(m_prism),
+    ))
+    assert res_m.returncode == 0, ("M", res_m.returncode)
+    checks += 1
+    m_out = work / "m-imported/ModernForgeOut"
+    assert (m_out / "mods/shared-mod1.jar").read_bytes() == b"PK\x03\x04mod1"
+    assert (m_out / "mods/shared-mod2.jar").read_bytes() == b"PK\x03\x04mod2"
+    assert (m_out / "libraries/net/minecraftforge/fmlloader/1.20.1-47.4.13/fmlloader-1.20.1-47.4.13.jar").is_file()
 
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 

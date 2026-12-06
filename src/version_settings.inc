@@ -40,7 +40,9 @@ vsKeyLibrariesA db 'libraries',0
 vsKeyNameA db 'name',0
 vsFabricA db 'net.fabricmc:fabric-loader:',0
 vsForgeA db 'net.minecraftforge:forge:',0
+vsForgeFmlA db 'net.minecraftforge:fmlloader:',0
 vsNeoA db 'net.neoforged:neoforge:',0
+vsNeoLegacyA db 'net.neoforged:forge:',0
 vsQuiltA db 'org.quiltmc:quilt-loader:',0
 vsBom dw 0FEFFh
 vsNameW rw 40
@@ -529,9 +531,16 @@ proc VsMetadata uses ebx esi edi,record
  stdcall VsPrefix,addr value,vsNeoA
  test eax,eax
  jnz .neo
+ stdcall VsPrefix,addr value,vsNeoLegacyA
+ test eax,eax
+ jnz .neo
  stdcall VsPrefix,addr value,vsForgeA
  test eax,eax
+ jnz .isForge
+ stdcall VsPrefix,addr value,vsForgeFmlA
+ test eax,eax
  jz .quilt
+.isForge:
  or [flags],2
  jmp .nextLibrary
 .quilt:

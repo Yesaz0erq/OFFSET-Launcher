@@ -42,6 +42,9 @@ lcMsgBackup db 'The previous loader could not be restored.',0
 lcMsgListed db 'Loader versions ready.',0
 lcMsgNoVersions db 'No compatible loader versions found.',0
 lcNeoFlagA db '--fml.neoForgeVersion',0
+lcForgeFlagA db '--fml.forgeVersion',0
+lcForgeGroupFlagA db '--fml.forgeGroup',0
+lcNeoGroupA db 'net.neoforged',0
 lcMcFlagA db '--fml.mcVersion',0
 lcBootstrapA db 'cpw.mods.bootstraplauncher.BootstrapLauncher',0
 
@@ -131,8 +134,16 @@ proc LcReadVersion uses ebx esi edi,ctx,base,version,kindOut
  stdcall VsPrefix,esi,edi
  test eax,eax
  jnz .match
+ mov edi,vsForgeFmlA
+ stdcall VsPrefix,esi,edi
+ test eax,eax
+ jnz .match
  mov [kind],3
  mov edi,vsNeoA
+ stdcall VsPrefix,esi,edi
+ test eax,eax
+ jnz .match
+ mov edi,vsNeoLegacyA
  stdcall VsPrefix,esi,edi
  test eax,eax
  jnz .match
@@ -145,8 +156,11 @@ proc LcReadVersion uses ebx esi edi,ctx,base,version,kindOut
  invoke lstrlenA,edi
  add esi,eax
  cmp [kind],2
+ je .stripBase
+ cmp edi,vsNeoLegacyA
  jne .suffix
- ; Forge Maven versions include the Minecraft version; the UI list does not.
+.stripBase:
+ ; Forge / legacy NeoForge 1.20.1 Maven versions prefix <mc>- before the loader version.
  invoke lstrlenA,[base]
  mov ecx,eax
  mov edi,[base]
@@ -229,6 +243,31 @@ proc LcReadVersion uses ebx esi edi,ctx,base,version,kindOut
  invoke lstrcpyA,[version],addr neo
  mov [found],3
 .withoutNeo:
+ ; Modern Forge (1.17-1.20.1+) also stores its version in --fml.forgeVersion.
+ cmp [found],0
+ jne .hasLoaderCheck
+ stdcall LcGameFlag,[ctx],lcForgeFlagA,addr neo
+ cmp eax,1
+ jne .hasLoaderCheck
+ stdcall LoaderSafeId,addr neo
+ test eax,eax
+ jz .hasLoaderCheck
+ stdcall LcGameFlag,[ctx],lcMcFlagA,addr mc
+ cmp eax,1
+ jne .hasLoaderCheck
+ invoke lstrcmpA,addr mc,[base]
+ test eax,eax
+ jnz .hasLoaderCheck
+ invoke lstrcpyA,[version],addr neo
+ mov [found],2
+ stdcall LcGameFlag,[ctx],lcForgeGroupFlagA,addr mc
+ cmp eax,1
+ jne .hasLoaderCheck
+ invoke lstrcmpiA,addr mc,lcNeoGroupA
+ test eax,eax
+ jnz .hasLoaderCheck
+ mov [found],3
+.hasLoaderCheck:
  mov eax,[found]
  test eax,eax
  jnz .hasLoader

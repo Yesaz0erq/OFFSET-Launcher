@@ -3010,6 +3010,12 @@
       "en": "Complete version package imported! Switch to Installed to launch.",
       "ja": "完全パッケージの導入が完了しました。「導入済み」から起動できます。"
     },
+    "liMsgImportDoneMods": {
+      "source": "en",
+      "zh": "完整版本包导入完成（共 %u 个模组）并已切换，可直接启动！",
+      "en": "Complete version package imported (%u mods) and activated! Ready to play.",
+      "ja": "完全パッケージ（Mod %u 件）を導入・切替しました。そのまま起動できます！"
+    },
     "liMsgImportFail": {
       "source": "en",
       "zh": "导入完整版本包失败，原启动器文件未被修改。",
