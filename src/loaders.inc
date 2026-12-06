@@ -10,6 +10,11 @@ ldNeoList db 'https://maven.neoforged.net/api/maven/versions/releases/net/neofor
 ldForgeJar db 'https://maven.minecraftforge.net/net/minecraftforge/forge/%s/forge-%s-installer.jar',0
 ldForgeMirror db 'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/%s/forge-%s-installer.jar',0
 ldNeoJar db 'https://maven.neoforged.net/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar',0
+ldNeoMirror db 'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/%s/neoforge-%s-installer.jar',0
+ldNeoLegacyJar db 'https://maven.neoforged.net/releases/net/neoforged/forge/%s/forge-%s-installer.jar',0
+ldNeoLegacyMirror db 'https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/%s/forge-%s-installer.jar',0
+ldMc1201 db '1.20.1',0
+ldNeoLegacyPrefix db '47.1.',0
 ldProfileFetchFailed db '加载器启动配置下载失败，请检查网络及所选加载器版本后重试。',0
 ldProfileInvalid db '加载器返回的启动配置无效，或与所选 Minecraft 版本不匹配。',0
 ldProfileWriteFailed db '无法保存加载器启动配置，请检查游戏目录的写入权限。',0
@@ -487,7 +492,7 @@ proc LdRequestText uses ebx,urlA
     invoke MultiByteToWideChar,65001,8,[urlA],-1,addr wide,4096
     test eax,eax
     jz .bad
-    stdcall HttpRequest,addr wide,0,0,0
+    stdcall HttpRequestEx,addr wide,0,0,0,1
     test eax,eax
     jz .bad
     mov ebx,eax
@@ -1046,6 +1051,7 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
         path rw 2048
         log rw 2048
         profiles rw 2048
+        installerJava rw 1024
     endl
     mov [response],0
     mov [context],0
@@ -1074,6 +1080,19 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
     invoke lstrlenA,[versionA]
     cmp eax,118
     ja .done
+    ; Support legacy NeoForge 1.20.1 (47.1.x) alongside modern NeoForge (20.2+).
+    invoke lstrcmpA,[baseIdA],ldMc1201
+    test eax,eax
+    jnz .modernNeo
+    stdcall VsPrefix,[versionA],ldNeoLegacyPrefix
+    test eax,eax
+    jz .modernNeo
+    cinvoke wsprintfA,addr fullVersion,ldForgeFull,[baseIdA],[versionA]
+    cinvoke wsprintfA,addr url,ldNeoLegacyJar,addr fullVersion,addr fullVersion
+    cinvoke wsprintfA,addr mirror,ldNeoLegacyMirror,addr fullVersion,addr fullVersion
+    cinvoke wsprintfA,addr expected,ldForgeId,[baseIdA],[versionA]
+    jmp .installer
+.modernNeo:
     stdcall LdNeoPrefix,[baseIdA],addr fullVersion
     test eax,eax
     jz .done
@@ -1087,8 +1106,8 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
     test eax,eax
     jz .done
     cinvoke wsprintfA,addr url,ldNeoJar,[versionA],[versionA]
+    cinvoke wsprintfA,addr mirror,ldNeoMirror,[versionA],[versionA]
     cinvoke wsprintfA,addr expected,ldNeoId,[versionA]
-    mov byte [mirror],0
     jmp .installer
 .forge:
     invoke lstrlenA,[baseIdA]
@@ -1151,9 +1170,17 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
     invoke lstrcatW,addr extracted,ldVersionJson
     invoke lstrcpyA,addr shaUrl,addr url
     invoke lstrcatA,addr shaUrl,ldShaExt
-    stdcall LdRequestText,addr shaUrl
+    stdcall LdFetchProfileText,addr shaUrl
+    test eax,eax
+    jnz .gotSha
+    cmp byte [mirror],0
+    je .done
+    invoke lstrcpyA,addr shaUrl,addr mirror
+    invoke lstrcatA,addr shaUrl,ldShaExt
+    stdcall LdFetchProfileText,addr shaUrl
     test eax,eax
     jz .done
+.gotSha:
     mov [response],eax
     stdcall LdSha1,eax,addr sha
     test eax,eax
@@ -1242,7 +1269,21 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
     jne .done
     mov [result],0
 .java:
-    stdcall LdCommandStart,javaPath
+    ; Use configured javaPath if valid; otherwise auto-detect installed Java.
+    invoke lstrcpyW,addr installerJava,javaPath
+    cmp word [installerJava],0
+    je .detectJava
+    invoke GetFileAttributesW,addr installerJava
+    cmp eax,-1
+    je .detectJava
+    test eax,FILE_ATTRIBUTE_DIRECTORY
+    jz .javaReady
+.detectJava:
+    stdcall JdFindBestJava,0,addr installerJava
+    test eax,eax
+    jz .done
+.javaReady:
+    stdcall LdCommandStart,addr installerJava
     test eax,eax
     jz .done
     stdcall EAppendCommand,ldJavaJar
@@ -1253,7 +1294,7 @@ proc LoaderInstall uses ebx esi edi,baseIdA,kind,versionA,targetIdA
     jz .done
     invoke lstrcpyW,addr log,addr cache
     invoke lstrcatW,addr log,ldInstallerLog
-    stdcall LdRun,javaPath,addr cache,addr log
+    stdcall LdRun,addr installerJava,addr cache,addr log
     test eax,eax
     jz .done
     stdcall JsonFree,[context]

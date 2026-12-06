@@ -55,7 +55,7 @@ jdFilter du 'Java (javaw.exe, java.exe)',0,'javaw.exe;java.exe',0,'*.exe',0,'*.e
 ; ---- reserved (no file space)
 jdMajor dd JD_MAX dup(0)
 jdPaths rw JD_MAX*JD_PATH
-jdItem rw 700
+jdItem rw 1024
 jdShort rw 80
 jdHome rw 1024
 jdRoot rw 1024
@@ -159,8 +159,13 @@ proc BrowseGameDir
 endp
 
 ; ---------------------------------------------------------------- Java file
-proc BrowseJava uses edi
- invoke GetWindowTextW,[hJava],pickPathW,1024
+proc BrowseJava
+ stdcall BrowseJavaTo,[hJava]
+ ret
+endp
+
+proc BrowseJavaTo uses edi,hTarget
+ invoke GetWindowTextW,[hTarget],pickPathW,1024
  invoke GetFileAttributesW,pickPathW
  cmp eax,-1
  je .blank
@@ -186,7 +191,7 @@ proc BrowseJava uses edi
  jz .done
  ; Prefer the console-free javaw.exe beside a chosen java.exe.
  stdcall JdPreferJavaw,pickPathW
- invoke SetWindowTextW,[hJava],pickPathW
+ invoke SetWindowTextW,[hTarget],pickPathW
  invoke lstrcpyW,statusText,sPickSaveHint
  invoke InvalidateRect,[hWnd],0,0
 .done:
@@ -432,12 +437,11 @@ proc JdScanRuntime uses ebx,root
  ret
 endp
 
-proc JavaDetectAll uses ebx esi
- mov [jdCount],0
- ; the current field, JAVA_HOME
- invoke GetWindowTextW,[hJava],jdProbe,1024
- invoke lstrcpyW,jdItem,jdProbe
- stdcall JdAdd,jdItem
+proc JavaDetectSystem uses ebx esi
+ cmp word [javaPath],0
+ je .envHome
+ stdcall JdAdd,javaPath
+.envHome:
  invoke GetEnvironmentVariableW,jdEnvHome,jdItem,600
  test eax,eax
  jz .vendors
@@ -493,8 +497,101 @@ proc JavaDetectAll uses ebx esi
  ret
 endp
 
+; Determine the Java major version for a given javaw.exe path:
+; reads <home>\release first, falling back to case-insensitive path scan.
+proc JdDetectJavaMajor uses esi,pathW
+ local home[1024]:WORD
+ invoke GetFileAttributesW,[pathW]
+ cmp eax,-1
+ je .none
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jnz .none
+ invoke lstrlenW,[pathW]
+ cmp eax,1020
+ jae .none
+ invoke lstrcpyW,addr home,[pathW]
+ stdcall JdParent,addr home
+ stdcall JdParent,addr home
+ stdcall JdReleaseMajor,addr home
+ test eax,eax
+ jnz .done
+ stdcall EJavaMajorFromPath,[pathW]
+.done:
+ ret
+.none:
+ xor eax,eax
+ ret
+endp
+
+; Worker-safe lookup for the highest installed Java >= minMajor.
+; Copies path into outPathW and returns major version (or 1 if minMajor==0 and unknown), 0 if none.
+proc JdFindBestJava uses ebx esi edi,minMajor,outPathW
+ local bestMajor:DWORD,bestIdx:DWORD
+ mov [jdCount],0
+ stdcall JavaDetectSystem
+ mov [bestMajor],0
+ mov [bestIdx],-1
+ xor ebx,ebx
+.scan:
+ cmp ebx,[jdCount]
+ jae .pick
+ mov eax,[jdMajor+ebx*4]
+ cmp [minMajor],0
+ jne .checkMin
+ ; Any valid Java acceptable; prefer highest known major, else first valid entry.
+ cmp [bestIdx],-1
+ je .take
+ cmp eax,[bestMajor]
+ jbe .next
+ jmp .take
+.checkMin:
+ cmp eax,[minMajor]
+ jb .next
+ cmp eax,[bestMajor]
+ jbe .next
+.take:
+ mov [bestMajor],eax
+ mov [bestIdx],ebx
+.next:
+ inc ebx
+ jmp .scan
+.pick:
+ cmp [bestIdx],-1
+ je .none
+ imul esi,[bestIdx],JD_PATH*2
+ add esi,jdPaths
+ invoke lstrcpyW,[outPathW],esi
+ mov eax,[bestMajor]
+ test eax,eax
+ jnz .ret
+ mov eax,1
+.ret:
+ ret
+.none:
+ xor eax,eax
+ ret
+endp
+
+proc JavaDetectAll uses ebx esi
+ mov [jdCount],0
+ ; the current field, JAVA_HOME, vendors, runtimes, PATH
+ cmp [hJava],0
+ je .sys
+ invoke GetWindowTextW,[hJava],jdProbe,1024
+ invoke lstrcpyW,jdItem,jdProbe
+ stdcall JdAdd,jdItem
+.sys:
+ stdcall JavaDetectSystem
+ ret
+endp
+
 ; Detect, then let the player choose from a native menu at the cursor.
-proc JavaDetect uses ebx esi
+proc JavaDetect
+ stdcall JavaDetectTo,[hJava],918,349
+ ret
+endp
+
+proc JavaDetectTo uses ebx esi,hTarget,anchorX,anchorY
  local popup:DWORD,pt:POINT
  stdcall JavaDetectAll
  test eax,eax
@@ -527,12 +624,11 @@ proc JavaDetect uses ebx esi
  inc ebx
  jmp .item
 .track:
- ; drop down from the Detect button, right-aligned so it stays inside the window
- mov eax,918
+ mov eax,[anchorX]
  add eax,[contentX]
  stdcall Scale,eax
  mov [pt.x],eax
- stdcall Scale,349
+ stdcall Scale,[anchorY]
  mov [pt.y],eax
  invoke ClientToScreen,[hWnd],addr pt
  invoke TrackPopupMenu,[popup],0100h+0080h+0008h,[pt.x],[pt.y],0,[hWnd],0
@@ -545,7 +641,7 @@ proc JavaDetect uses ebx esi
  jae .done
  imul esi,ebx,JD_PATH*2
  add esi,jdPaths
- invoke SetWindowTextW,[hJava],esi
+ invoke SetWindowTextW,[hTarget],esi
  invoke lstrcpyW,statusText,sPickSaveHint
 .redraw:
  invoke InvalidateRect,[hWnd],0,0

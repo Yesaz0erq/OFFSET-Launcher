@@ -22,13 +22,13 @@ mlDisabled du '.disabled',0
 mlJarDisabled du '.jar.disabled',0
 mlTrashSuffix du '\mods\.offset-trash',0
 mlCacheSuffix du '\.offset-mod-cache\',0
-mlKeySuffix du '\offset.cfkey',0
-mlKeyTempSuffix du '.new',0
 mlTrashFormat du '%08X-%u',0
 mlHex db '0123456789ABCDEF',0
 mlScheme db 'https://',0
 mlMrHost db 'cdn.modrinth.com',0
+mlMrRawHost db 'cdn-raw.modrinth.com',0
 mlCfHost db 'forgecdn.net',0
+mlMcimHost db 'mod.mcimirror.top',0
 mlStatusScan db '本地模组列表已刷新。',0
 mlStatusLimit db '本地模组超过 512 个，仅显示前 512 个。',0
 mlStatusToggle db '模组启用状态已更新。',0
@@ -44,13 +44,8 @@ mlStatusDownload db '正在下载并校验模组…',0
 mlStatusInstalled db '模组已下载到 mods。请确认已安装对应加载器和必需依赖。',0
 mlStatusDependencies db '模组已下载；此文件声明了必需依赖，请根据详情另行安装。',0
 mlStatusSame db '相同内容的模组已经存在，无需重复下载。',0
-mlStatusKey db 'CurseForge API Key 已在本机加密保存。',0
-mlStatusKeyRemoved db '已清除本机保存的 CurseForge API Key。',0
-mlErrKey db 'API Key 无效：不能包含控制字符，且长度不能超过 255 字节。',0
-mlErrKeySave db 'API Key 加密保存失败，请检查启动器目录的写入权限。',0
 ; Large buffers are virtual storage only.
 modQuery rb 512
-curseApiKey rb 256
 modProjects rb MP_SIZE*MOD_MAX_PROJECTS
 modFiles rb MF_SIZE*MOD_MAX_FILES
 modLocals rb ML_SIZE*MOD_MAX_LOCAL
@@ -355,14 +350,6 @@ proc ModSafeFilename uses ebx esi edi,source
     je .bad
     cmp eax,'|'
     je .bad
-    cmp eax,'.'
-    jne .next
-    cmp word [esi+ebx*2+2],'.'
-    je .bad
-    test ebx,ebx
-    jz .bad
-    cmp word [esi+ebx*2-2],' '
-    je .bad
 .next:
     inc ebx
     jmp .chars
@@ -478,11 +465,20 @@ proc ModTrustedUrl uses ebx esi edi,url,provider
     jne .curse
     invoke lstrcmpA,addr host,mlMrHost
     test eax,eax
+    jz .path
+    invoke lstrcmpA,addr host,mlMrRawHost
+    test eax,eax
+    jz .path
+    invoke lstrcmpA,addr host,mlMcimHost
+    test eax,eax
     jnz .bad
     jmp .path
 .curse:
     cmp [provider],1
     jne .bad
+    invoke lstrcmpA,addr host,mlMcimHost
+    test eax,eax
+    jz .path
     cmp ebx,12
     jb .bad
     lea eax,[host+ebx-12]
@@ -494,7 +490,8 @@ proc ModTrustedUrl uses ebx esi edi,url,provider
     cmp byte [host+ebx-13],'.'
     jne .bad
 .path:
-    ; No spaces, controls, backslashes, credentials or fragments in paths.
+    ; Allow spaces and UTF-8 in filenames (NetEncodeUrl encodes them for WinHTTP).
+    ; Reject controls, DEL, backslashes and fragments.
     xor ecx,ecx
 .pathLoop:
     lodsb
@@ -502,10 +499,10 @@ proc ModTrustedUrl uses ebx esi edi,url,provider
     jz .okay
     cmp ecx,1900
     jae .bad
-    cmp al,33
+    cmp al,32
     jb .bad
     cmp al,127
-    jae .bad
+    je .bad
     cmp al,'\'
     je .bad
     cmp al,'#'
@@ -875,204 +872,6 @@ proc ModsInstall uses ebx esi edi,index
     ret
 .moveBad:
     stdcall SetStatusA,mlErrMove
-    xor eax,eax
-    ret
-endp
-
-; Key validation is shared with the masked editor and storage. No controls.
-proc ModKeyValid uses esi
-    mov esi,curseApiKey
-    xor ecx,ecx
-.loop:
-    cmp ecx,256
-    jae .bad
-    mov al,[esi+ecx]
-    test al,al
-    jz .okay
-    cmp al,33
-    jb .bad
-    cmp al,127
-    jae .bad
-    inc ecx
-    jmp .loop
-.okay:
-    mov eax,1
-    ret
-.bad:
-    xor eax,eax
-    ret
-endp
-
-proc ModKeyPath uses esi edi,destination
-    invoke GetModuleFileNameW,0,[destination],2048
-    test eax,eax
-    jz .bad
-    cmp eax,1900
-    jae .bad
-    mov esi,[destination]
-    lea edi,[esi+eax*2]
-.back:
-    cmp edi,esi
-    jbe .bad
-    sub edi,2
-    cmp word [edi],'\'
-    jne .back
-    mov word [edi],0
-    invoke lstrcatW,[destination],mlKeySuffix
-    mov eax,1
-    ret
-.bad:
-    xor eax,eax
-    ret
-endp
-
-proc ModsLoadKey uses ebx esi edi
-    locals
-        path rw 2048
-        blobIn rd 2
-        blobOut rd 2
-        buffer rb 4096
-        got dd ?
-        handle dd ?
-        okay dd ?
-    endl
-    mov [okay],0
-    mov dword [blobOut],0
-    mov dword [blobOut+4],0
-    mov edi,curseApiKey
-    xor eax,eax
-    mov ecx,64
-    rep stosd
-    stdcall ModKeyPath,addr path
-    test eax,eax
-    jz .finish
-    invoke CreateFileW,addr path,GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0
-    cmp eax,-1
-    je .finish
-    mov [handle],eax
-    invoke GetFileSize,eax,0
-    cmp eax,16
-    jb .close
-    cmp eax,4096
-    ja .close
-    mov [blobIn],eax
-    lea ecx,[buffer]
-    mov [blobIn+4],ecx
-    invoke ReadFile,[handle],addr buffer,eax,addr got,0
-    test eax,eax
-    jz .close
-    mov eax,[got]
-    cmp eax,[blobIn]
-    jne .close
-    invoke CryptUnprotectData,addr blobIn,0,0,0,0,1,addr blobOut
-    test eax,eax
-    jz .close
-    mov ecx,[blobOut]
-    test ecx,ecx
-    jz .release
-    cmp ecx,255
-    ja .release
-    mov esi,[blobOut+4]
-    mov edi,curseApiKey
-    rep movsb
-    mov byte [edi],0
-    stdcall ModKeyValid
-    mov [okay],eax
-.release:
-    mov edi,[blobOut+4]
-    mov ecx,[blobOut]
-    xor eax,eax
-    rep stosb
-    invoke LocalFree,[blobOut+4]
-.close:
-    invoke CloseHandle,[handle]
-.finish:
-    cmp [okay],0
-    jne .done
-    mov edi,curseApiKey
-    xor eax,eax
-    mov ecx,64
-    rep stosd
-.done:
-    mov eax,[okay]
-    ret
-endp
-
-proc ModsSaveKey uses ebx esi edi
-    locals
-        path rw 2048
-        temporary rw 2048
-        blobIn rd 2
-        blobOut rd 2
-        written dd ?
-        handle dd ?
-        okay dd ?
-    endl
-    mov [okay],0
-    mov dword [blobOut],0
-    mov dword [blobOut+4],0
-    stdcall ModKeyValid
-    test eax,eax
-    jz .invalid
-    stdcall ModKeyPath,addr path
-    test eax,eax
-    jz .failed
-    cmp byte [curseApiKey],0
-    jne .encrypt
-    invoke GetFileAttributesW,addr path
-    cmp eax,-1
-    je .removed
-    invoke DeleteFileW,addr path
-    test eax,eax
-    jz .failed
-.removed:
-    stdcall SetStatusA,mlStatusKeyRemoved
-    mov eax,1
-    ret
-.encrypt:
-    invoke lstrlenA,curseApiKey
-    mov [blobIn],eax
-    mov dword [blobIn+4],curseApiKey
-    invoke CryptProtectData,addr blobIn,0,0,0,0,1,addr blobOut
-    test eax,eax
-    jz .failed
-    invoke lstrcpyW,addr temporary,addr path
-    invoke lstrcatW,addr temporary,mlKeyTempSuffix
-    invoke CreateFileW,addr temporary,GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0
-    cmp eax,-1
-    je .release
-    mov [handle],eax
-    invoke WriteFile,eax,[blobOut+4],[blobOut],addr written,0
-    mov ebx,eax
-    invoke CloseHandle,[handle]
-    test ebx,ebx
-    jz .removeTemp
-    mov eax,[written]
-    cmp eax,[blobOut]
-    jne .removeTemp
-    invoke MoveFileExW,addr temporary,addr path,9
-    mov [okay],eax
-.removeTemp:
-    cmp [okay],0
-    jne .release
-    invoke DeleteFileW,addr temporary
-.release:
-    mov edi,[blobOut+4]
-    mov ecx,[blobOut]
-    xor eax,eax
-    rep stosb
-    invoke LocalFree,[blobOut+4]
-    cmp [okay],0
-    je .failed
-    stdcall SetStatusA,mlStatusKey
-    mov eax,1
-    ret
-.invalid:
-    stdcall SetStatusA,mlErrKey
-    xor eax,eax
-    ret
-.failed:
-    stdcall SetStatusA,mlErrKeySave
     xor eax,eax
     ret
 endp

@@ -11,6 +11,7 @@ logTextExt du 'txt',0
 logSave OPENFILENAME
 logExportW rw 2048
 logUiPathW rw 2048
+logUiDataDirW rw 2048
 logUiBytes rb 262145
 ; The native EDIT text pointer must stay WCHAR-aligned after the byte buffer.
 align 4
@@ -80,18 +81,31 @@ proc LogNormalizeLines uses esi edi
  mov word [edi],0
  ret
 endp
-proc ShowLogControls
+proc LogSyncSource,force
  cmp [busy],0
- jne .show
- cmp [launchLogSerial],0
- jne .show
- cmp [launchLogReady],0
- jne .show
+ jne .done
  stdcall VsResolveData,gameDir,selectedVersion,logUiPathW,2048
  test eax,eax
- jz .show
+ jz .done
+ cmp [force],0
+ jne .discover
+ cmp word [logUiDataDirW],0
+ je .discover
+ invoke lstrcmpiW,logUiPathW,logUiDataDirW
+ test eax,eax
+ jnz .discover
+ cmp [launchLogReady],0
+ jne .done
+ cmp [launchCrashReady],0
+ jne .done
+.discover:
+ invoke lstrcpyW,logUiDataDirW,logUiPathW
  stdcall LaunchLogDiscover,logUiPathW
-.show:
+.done:
+ ret
+endp
+proc ShowLogControls
+ stdcall LogSyncSource,0
  invoke ShowWindow,[hLogBody],SW_SHOW
  stdcall LogRefresh
  ret
@@ -173,16 +187,25 @@ proc LogExport uses edi
 endp
 proc LogOpenFolder
  cmp word [launchLogDataDirW],0
- je .done
+ jne .fromLog
+ stdcall VsResolveData,gameDir,selectedVersion,logUiPathW,2048
+ test eax,eax
+ jz .missing
+ jmp .append
+.fromLog:
  invoke lstrcpyW,logUiPathW,launchLogDataDirW
+.append:
  invoke lstrcatW,logUiPathW,llUiFolderSuffix
  invoke GetFileAttributesW,logUiPathW
  cmp eax,-1
- je .done
+ je .missing
  test eax,FILE_ATTRIBUTE_DIRECTORY
- jz .done
+ jz .missing
  invoke ShellExecuteW,[hWnd],openVerb,logUiPathW,0,0,SW_SHOWNORMAL
-.done:
+ ret
+.missing:
+ invoke lstrcpyW,statusText,sLogEmpty
+ invoke InvalidateRect,[hWnd],0,0
  ret
 endp
 proc PaintLogs,dc
@@ -222,8 +245,7 @@ proc ClickLogs,x,y
  end if
  ret
 .content:
- cmp [busy],0
- jne .done
+ ; Switching log/crash tabs and opening the logs folder do not interfere with active downloads.
  cmp [y],124
  jb .done
  cmp [y],166
@@ -258,12 +280,26 @@ proc ClickLogs,x,y
  jb .done
  cmp [x],1088
  ja .done
+ cmp [busy],0
+ jne .done
  stdcall LogExport
  ret
 .refresh:
+ cmp [busy],0
+ je .doRefresh
+ cmp [workerCallback],EngineLaunch
+ je .done
+.doRefresh:
+ stdcall LogSyncSource,1
  stdcall LogRefresh
+ invoke InvalidateRect,[hWnd],0,0
  ret
 .folder:
+ cmp [busy],0
+ je .doFolder
+ cmp [workerCallback],VmLoaderWorker
+ je .done
+.doFolder:
  stdcall LogOpenFolder
 .done:
  ret

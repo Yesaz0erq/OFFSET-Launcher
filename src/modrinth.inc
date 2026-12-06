@@ -5,14 +5,28 @@ mrResponse dd 0
 mrContext dd 0
 mrRoot dd 0
 mrResult dd 0
-mrHeader du 'Accept: application/json',13,10,'User-Agent: OFFSET/1.0.0 (native Minecraft launcher; Modrinth integration)',13,10,0
+modSort dd 0
+mrHeader du 'Accept: application/json',13,10,'User-Agent: OFFSET/1.1.0 (native Minecraft launcher; Modrinth integration)',13,10,0
+mrPostHeader du 'Content-Type: application/json',13,10,'Accept: application/json',13,10,'User-Agent: OFFSET/1.1.0 (native Minecraft launcher; Modrinth integration)',13,10,0
+mrMethodPost du 'POST',0
 mrSearchBase db 'https://api.modrinth.com/v2/search?limit=20&query=',0
+mrSearchMirror db 'https://mod.mcimirror.top/modrinth/v2/search?limit=20&query=',0
 mrFacetParam db '&facets=',0
+mrIndexDownloads db '&index=downloads',0
+mrIndexUpdated db '&index=updated',0
 mrOffsetParam db '&offset=',0
 mrFacetPrefix db '[["project_type:mod"],["versions:',0
 mrFacetMiddle db '"],["categories:',0
 mrFacetClose db '"]]',0
 mrProjectBase db 'https://api.modrinth.com/v2/project/',0
+mrProjectMirror db 'https://mod.mcimirror.top/modrinth/v2/project/',0
+mrTranslateUrlW du 'https://mod.mcimirror.top/translate/modrinth',0
+mrTransPrefix db '{"project_ids":[',0
+mrTransQuote db '"',0
+mrTransComma db ',',0
+mrTransEnd db ']}',0
+mrKTranslated db 'translated',0
+mrKSlug db 'slug',0
 mrVersionSuffix db '/version?include_changelog=false&game_versions=',0
 mrLoaderParam db '&loaders=',0
 mrArrayOpen db '["',0
@@ -69,6 +83,8 @@ mrWideUrl rw 8192
 mrFilter rb 1024
 mrEncoded rb 3072
 mrScalar rb 512
+mrSlugBuf rb 128
+mrTransBody rb 2048
 mrNumber rb 32
 
 section '.mrcode' code readable executable
@@ -232,7 +248,138 @@ proc MrRequest
     ret
 endp
 
+; Batch fetch Chinese descriptions from MCIM (/translate/modrinth) for displayed projects.
+; Silent best-effort: never fails a search if MCIM is offline or lacks a translation.
+proc MrTranslateBatch uses ebx esi edi,records,count
+    locals
+        resp dd ?
+        ctx dd ?
+        root dd ?
+        total dd ?
+        idx dd ?
+        item dd ?
+        pid rb 64
+        trans rb 512
+    endl
+if defined uiLang
+    cmp [uiLang],0
+    jne .done
+end if
+    cmp [count],0
+    je .done
+    cmp [modCancel],0
+    jne .done
+    mov [resp],0
+    mov [ctx],0
+    invoke lstrcpyA,mrTransBody,mrTransPrefix
+    xor esi,esi
+.buildBody:
+    cmp esi,[count]
+    jae .send
+    test esi,esi
+    jz .noComma
+    stdcall ModAppend,mrTransBody,2048,mrTransComma
+.noComma:
+    stdcall ModAppend,mrTransBody,2048,mrTransQuote
+    imul ebx,esi,MP_SIZE
+    add ebx,[records]
+    stdcall ModAppend,mrTransBody,2048,ebx
+    stdcall ModAppend,mrTransBody,2048,mrTransQuote
+    test eax,eax
+    jz .done
+    inc esi
+    jmp .buildBody
+.send:
+    stdcall ModAppend,mrTransBody,2048,mrTransEnd
+    test eax,eax
+    jz .done
+    stdcall HttpRequest,mrTranslateUrlW,mrMethodPost,mrPostHeader,mrTransBody
+    mov [resp],eax
+    test eax,eax
+    jz .done
+    cmp [httpStatus],200
+    jne .cleanup
+    cmp [modCancel],0
+    jne .cleanup
+    stdcall JsonParse,[resp]
+    mov [ctx],eax
+    test eax,eax
+    jz .cleanup
+    stdcall JsonRoot,eax
+    mov [root],eax
+    stdcall JsonCount,[ctx],eax
+    mov [total],eax
+    mov [idx],0
+.applyLoop:
+    mov eax,[idx]
+    cmp eax,[total]
+    jae .cleanup
+    stdcall JsonAt,[ctx],[root],eax
+    mov [item],eax
+    stdcall JsonGet,[ctx],eax,mrKProject
+    stdcall MrCopy,[ctx],eax,addr pid,64
+    test eax,eax
+    jle .nextItem
+    stdcall JsonGet,[ctx],[item],mrKTranslated
+    stdcall MrCopy,[ctx],eax,addr trans,512
+    test eax,eax
+    jle .nextItem
+    ; Replace description on matching project record
+    xor esi,esi
+.matchRec:
+    cmp esi,[count]
+    jae .nextItem
+    imul ebx,esi,MP_SIZE
+    add ebx,[records]
+    invoke lstrcmpA,ebx,addr pid
+    test eax,eax
+    jnz .nextRec
+    lea edi,[ebx+MP_DESC]
+    invoke lstrcpyA,edi,addr trans
+    jmp .nextItem
+.nextRec:
+    inc esi
+    jmp .matchRec
+.nextItem:
+    inc [idx]
+    jmp .applyLoop
+.cleanup:
+    stdcall JsonFree,[ctx]
+    stdcall FreeMem,[resp]
+.done:
+    ret
+endp
+
+; Try official api.modrinth.com first, automatically falling back to MCIM mirror.
+proc MrRequestWithFallback,officialPrefix,mirrorPrefix,suffixA
+    invoke lstrcpyA,mrUrl,[officialPrefix]
+    stdcall ModAppend,mrUrl,8192,[suffixA]
+    test eax,eax
+    jz .bad
+    stdcall MrRequest
+    test eax,eax
+    jnz .ok
+    cmp [modCancel],0
+    jne .bad
+    stdcall MrClose
+    invoke lstrcpyA,mrUrl,[mirrorPrefix]
+    stdcall ModAppend,mrUrl,8192,[suffixA]
+    test eax,eax
+    jz .bad
+    stdcall MrRequest
+    ret
+.ok:
+    mov eax,1
+    ret
+.bad:
+    xor eax,eax
+    ret
+endp
+
 proc ModrinthSearch uses ebx esi edi
+    locals
+        suffix rb 4096
+    endl
     mov [modProjectCount],0
     mov [modFileCount],0
     mov [modSelectedProject],-1
@@ -252,14 +399,28 @@ proc ModrinthSearch uses ebx esi edi
     cmp [modOffset],0
     jl .filter
     stdcall SetStatusA,mrMsgSearch
-    invoke lstrcpyA,mrUrl,mrSearchBase
+    ; PCL-CE style direct Modrinth link paste support!
+    stdcall CnExtractModrinthSlug,modQuery,mrSlugBuf,128
+    test eax,eax
+    jz .normalSearch
+    stdcall MrRequestWithFallback,mrProjectBase,mrProjectMirror,mrSlugBuf
+    test eax,eax
+    jz .done
+    stdcall MrParseSingleProject,modProjects,mrMod,mrWebsiteBase
+    test eax,eax
+    jz .done
+    mov [modProjectCount],1
+    mov [modTotal],1
+    stdcall MrTranslateBatch,modProjects,1
+    stdcall SetStatusA,mrMsgFound
+    mov [mrResult],1
+    jmp .done
+.normalSearch:
     stdcall CnResolve,modQuery
     stdcall ModUrlEncode,eax,mrEncoded,3072
     cmp eax,-1
     je .filter
-    stdcall ModAppend,mrUrl,8192,mrEncoded
-    test eax,eax
-    jz .filter
+    invoke lstrcpyA,addr suffix,mrEncoded
     invoke lstrcpyA,mrFilter,mrFacetPrefix
     stdcall ModAppend,mrFilter,1024,modGameVersion
     stdcall ModAppend,mrFilter,1024,mrFacetMiddle
@@ -268,24 +429,76 @@ proc ModrinthSearch uses ebx esi edi
     stdcall ModUrlEncode,mrFilter,mrEncoded,3072
     cmp eax,-1
     je .filter
-    stdcall ModAppend,mrUrl,8192,mrFacetParam
-    stdcall ModAppend,mrUrl,8192,mrEncoded
-    stdcall ModAppend,mrUrl,8192,mrOffsetParam
+    stdcall ModAppend,addr suffix,4096,mrFacetParam
+    stdcall ModAppend,addr suffix,4096,mrEncoded
+    cmp [modSort],1
+    jne .chkUpdated
+    stdcall ModAppend,addr suffix,4096,mrIndexDownloads
+    jmp .addOffset
+.chkUpdated:
+    cmp [modSort],2
+    jne .addOffset
+    stdcall ModAppend,addr suffix,4096,mrIndexUpdated
+.addOffset:
+    stdcall ModAppend,addr suffix,4096,mrOffsetParam
     cinvoke wsprintfA,mrNumber,mrFmtNumber,[modOffset]
-    stdcall ModAppend,mrUrl,8192,mrNumber
+    stdcall ModAppend,addr suffix,4096,mrNumber
     test eax,eax
     jz .filter
-    stdcall MrRequest
+    stdcall MrRequestWithFallback,mrSearchBase,mrSearchMirror,addr suffix
     test eax,eax
     jz .done
     stdcall MrParseSearch
     mov [mrResult],eax
+    test eax,eax
+    jz .done
+    stdcall CnBoostResults,modProjects,[modProjectCount]
+    stdcall MrTranslateBatch,modProjects,[modProjectCount]
     jmp .done
 .filter:
     stdcall SetStatusA,mrMsgFilter
 .done:
     stdcall MrClose
     mov eax,[mrResult]
+    ret
+endp
+
+; Parse a single Modrinth /v2/project/<slug> response into one MP record.
+proc MrParseSingleProject uses ebx esi edi,record,expectType,webBase
+    stdcall JsonGet,[mrContext],[mrRoot],mrKProjectType
+    stdcall MrCopy,[mrContext],eax,mrScalar,512
+    invoke lstrcmpA,mrScalar,[expectType]
+    test eax,eax
+    jnz .bad
+    stdcall JsonGet,[mrContext],[mrRoot],mrKId
+    stdcall MrCopy,[mrContext],eax,[record],64
+    cmp eax,64
+    jae .bad
+    stdcall MrValidId,[record]
+    test eax,eax
+    jz .bad
+    stdcall JsonGet,[mrContext],[mrRoot],mrKSlug
+    stdcall MrCopy,[mrContext],eax,mrSlugBuf,128
+    stdcall JsonGet,[mrContext],[mrRoot],mrKTitle
+    mov ebx,[record]
+    add ebx,MP_TITLE
+    stdcall MrCopy,[mrContext],eax,ebx,320
+    test eax,eax
+    jle .bad
+    stdcall JsonGet,[mrContext],[mrRoot],mrKDescription
+    mov ebx,[record]
+    add ebx,MP_DESC
+    stdcall MrCopy,[mrContext],eax,ebx,512
+    mov ebx,[record]
+    add ebx,MP_URL
+    invoke lstrcpyA,ebx,[webBase]
+    stdcall ModAppend,ebx,512,[record]
+    stdcall CnDecorateTitle,[record],mrSlugBuf
+    mov eax,1
+    ret
+.bad:
+    stdcall SetStatusA,mrMsgEmpty
+    xor eax,eax
     ret
 endp
 
@@ -363,7 +576,10 @@ proc MrParseSearch uses ebx esi edi
     stdcall ModAppend,ebx,512,[record]
     test eax,eax
     jz .next
-    stdcall CnDecorateTitle,[record]
+    mov byte [mrSlugBuf],0
+    stdcall JsonGet,[mrContext],[item],mrKSlug
+    stdcall MrCopy,[mrContext],eax,mrSlugBuf,128
+    stdcall CnDecorateTitle,[record],mrSlugBuf
     inc [modProjectCount]
 .next:
     inc [idx]
@@ -409,13 +625,13 @@ proc ModrinthVersions uses ebx esi edi
     test eax,eax
     jz .project
     stdcall SetStatusA,mrMsgVersions
-    invoke lstrcpyA,mrUrl,mrProjectBase
-    stdcall ModAppend,mrUrl,8192,ebx
-    stdcall ModAppend,mrUrl,8192,mrVersionSuffix
+    invoke lstrcpyA,mrScalar,ebx
+    stdcall ModAppend,mrScalar,512,mrVersionSuffix
     invoke lstrcpyA,mrFilter,mrArrayOpen
     stdcall ModAppend,mrFilter,1024,modGameVersion
     stdcall ModAppend,mrFilter,1024,mrArrayClose
     stdcall ModUrlEncode,mrFilter,mrEncoded,3072
+    invoke lstrcpyA,mrUrl,mrScalar
     stdcall ModAppend,mrUrl,8192,mrEncoded
     stdcall ModAppend,mrUrl,8192,mrLoaderParam
     invoke lstrcpyA,mrFilter,mrArrayOpen
@@ -425,7 +641,8 @@ proc ModrinthVersions uses ebx esi edi
     stdcall ModAppend,mrUrl,8192,mrEncoded
     test eax,eax
     jz .filter
-    stdcall MrRequest
+    invoke lstrcpyA,mrTransBody,mrUrl
+    stdcall MrRequestWithFallback,mrProjectBase,mrProjectMirror,mrTransBody
     test eax,eax
     jz .done
     stdcall MrParseVersions

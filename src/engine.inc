@@ -119,7 +119,7 @@ eSlashA db '\',0
 eSemi db ';',0
 eNewline db 13,10,0
 eLauncher db 'OFFSET',0
-eLauncherVersion db '1.0.0',0
+eLauncherVersion db '1.1.0',0
 eUserType db 'msa',0
 eOfflineToken db '0',0
 eUserProps db '{}',0
@@ -497,7 +497,7 @@ proc ELoadMetadata
  ret
 endp
 
-; Return the first numeric component after a jdk-N prefix in a path.
+; Return the first numeric component after a case-insensitive jdk/jre/zulu prefix.
 proc EJavaMajorFromPath uses esi, path
  mov esi,[path]
  invoke lstrlenW,esi
@@ -505,16 +505,37 @@ proc EJavaMajorFromPath uses esi, path
 .scan:
  cmp ecx,4
  jb .none
- cmp word [esi],'j'
+ mov ax,[esi]
+ or ax,20h
+ cmp ax,'j'
  jne .next
- cmp word [esi+2],'d'
+ mov ax,[esi+2]
+ or ax,20h
+ cmp ax,'d'
+ je .jdk
+ cmp ax,'r'
  jne .next
- cmp word [esi+4],'k'
+ mov ax,[esi+4]
+ or ax,20h
+ cmp ax,'e'
  jne .next
- cmp word [esi+6],'-'
+ jmp .sep
+.jdk:
+ mov ax,[esi+4]
+ or ax,20h
+ cmp ax,'k'
  jne .next
- add esi,8
- sub ecx,4
+.sep:
+ add esi,6
+ sub ecx,3
+ cmp word [esi],'-'
+ je .skipSep
+ cmp word [esi],'_'
+ jne .parseNum
+.skipSep:
+ add esi,2
+ dec ecx
+.parseNum:
  xor eax,eax
 .digits:
  cmp ecx,0
@@ -542,66 +563,33 @@ proc EJavaMajorFromPath uses esi, path
 endp
 
 ; Select the highest installed JDK satisfying the version manifest requirement.
-; The effective path is restored by EngineLaunch after the process exits.
+; Checks <home>\release first and scans all vendor/runtime directories via pickers.
 proc EEnsureJavaVersion uses ebx esi edi
- locals
-  handle dd ?
-  best dd ?
- endl
  mov eax,[eRequiredJavaMajor]
  test eax,eax
  jz .okay
- stdcall EJavaMajorFromPath,javaPath
+ cmp word [javaPath],0
+ je .searchAll
+ stdcall JdDetectJavaMajor,javaPath
  mov [eSelectedJavaMajor],eax
  cmp eax,[eRequiredJavaMajor]
  jae .okay
- mov [best],0
- mov [handle],0
- invoke lstrcpyW,ePath,eJavaRoot
- invoke lstrcatW,ePath,eJavaGlob
- invoke FindFirstFileW,ePath,addr eFind
- cmp eax,-1
- je .missing
- mov [handle],eax
-.loop:
- test [eFind.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
- jz .advance
- cmp word [eFind.cFileName],'.'
- je .advance
- stdcall EJavaMajorFromPath,eFind.cFileName
- mov ebx,eax
- cmp ebx,[eRequiredJavaMajor]
- jb .advance
- cmp ebx,[best]
- jbe .advance
- invoke lstrcpyW,ePath2,eJavaRoot
- invoke lstrcatW,ePath2,eFind.cFileName
- invoke lstrcatW,ePath2,eJavaBin
- invoke GetFileAttributesW,ePath2
- cmp eax,-1
- je .advance
- mov [best],ebx
- invoke lstrcpyW,eJavaCandidate,ePath2
-.advance:
- invoke FindNextFileW,[handle],addr eFind
+.searchAll:
+ stdcall JdFindBestJava,[eRequiredJavaMajor],eJavaCandidate
  test eax,eax
- jnz .loop
- invoke FindClose,[handle]
- mov [handle],0
- cmp [best],0
- je .missing
+ jz .missing
  invoke lstrcpyW,javaPath,eJavaCandidate
- mov eax,[best]
  mov [eSelectedJavaMajor],eax
 .okay:
  mov eax,1
  ret
 .missing:
- cmp [handle],0
- je @f
- invoke FindClose,[handle]
-@@:
+ if defined OFFSET_I18N
+ stdcall LangTrA,eErrJavaVersion
+ cinvoke wsprintfA,eScratch,eax,[eRequiredJavaMajor]
+ else
  cinvoke wsprintfA,eScratch,eErrJavaVersion,[eRequiredJavaMajor]
+ end if
  stdcall SetStatusA,eScratch
  cinvoke wsprintfW,eJavaDownloadBuffer,eJavaDownloadUrl,[eRequiredJavaMajor]
  invoke ShellExecuteW,[hWnd],eOpenVerb,eJavaDownloadBuffer,0,0,SW_SHOWNORMAL
@@ -881,11 +869,11 @@ proc EFetchMetadata uses ebx esi edi
  stdcall SetStatusA,eStatusManifest
  stdcall McManifestRequest,selectedVersion
  test eax,eax
- jz .done
+ jz .netErr
  mov [textptr],eax
  stdcall JsonParse,eax
  test eax,eax
- jz .done
+ jz .netErr
  mov [ctx],eax
  stdcall JsonRoot,eax
  mov [root],eax
@@ -913,13 +901,22 @@ proc EFetchMetadata uses ebx esi edi
  stdcall JsonGet,[ctx],[item],eKeyUrl
  stdcall JsonString,[ctx],eax,eUrl,4096
  cmp eax,4096
- jae .done
+ jae .netErr
  stdcall JsonGet,[ctx],[item],eKeySha
  stdcall JsonString,[ctx],eax,eHash,64
  cmp eax,40
- jne .done
+ jne .netErr
  stdcall McDownload,eUrl,eMetaPath,eHash,0
  mov [result],eax
+ test eax,eax
+ jnz .done
+ .netErr:
+ cmp [engineCancel],0
+ jne .cancelErr
+ stdcall SetStatusA,eErrNetwork
+ jmp .done
+ .cancelErr:
+ stdcall SetStatusA,eErrCancel
  jmp .done
  .unknown: stdcall SetStatusA,eErrUnknown
  .done:
@@ -1316,7 +1313,7 @@ proc EInstallCore uses ebx esi edi
 .fetch:
  stdcall EFetchMetadata
  test eax,eax
- jz .network
+ jz .bad
  stdcall ELoadMetadata
  test eax,eax
  jz .bad
@@ -2299,12 +2296,12 @@ proc EPrepareLaunch uses ebx esi edi
  test eax,eax
  jz .args
 if defined jvmArgs
-    invoke WideCharToMultiByte,65001,0,jvmArgs,-1,eBuf,4096,0,0
+    invoke WideCharToMultiByte,65001,0,jvmArgs,-1,eScratch,32768,0,0
     test eax,eax
     jz .args
-    cmp byte [eBuf],0
+    cmp byte [eScratch],0
     je .customJvmDone
-    stdcall EAppendCustomJvm,eBuf
+    stdcall EAppendCustomJvm,eScratch
     test eax,eax
     jz .args
 .customJvmDone:
@@ -2430,14 +2427,14 @@ proc EngineLaunch uses ebx esi edi, param
  stdcall ELoadMetadata
  test eax,eax
  jz .finished
- stdcall EEnsureJavaVersion
- test eax,eax
- jz .finished
  if defined OFFSET_VERSION_SETTINGS
  stdcall VsLaunchSettings,gameDir,selectedVersion
  test eax,eax
  jz .pathbad
  end if
+ stdcall EEnsureJavaVersion
+ test eax,eax
+ jz .finished
  if defined OFFSET_LAUNCH_LOG
  stdcall LaunchLogBegin
  mov [logReason],llStagePrepare

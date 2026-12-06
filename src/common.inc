@@ -10,7 +10,7 @@ J_SIZE = 20
 section '.cdata' data readable writeable
 httpStatus dd 0
 cSession dd 0
-cAgent du 'OFFSET/1.0.0',0
+cAgent du 'OFFSET/1.1.0',0
 cGet du 'GET',0
 cHex db '0123456789abcdef',0
 cPart du '.part',0
@@ -1056,7 +1056,12 @@ proc NetClose uses esi,handles
     ret
 endp
 
-proc HttpRequest uses ebx esi edi,url,method,headers,body
+proc HttpRequest url,method,headers,body
+    stdcall HttpRequestEx,[url],[method],[headers],[body],0
+    ret
+endp
+
+proc HttpRequestEx uses ebx esi edi,url,method,headers,body,allowRedirect
     locals
         handles rd 3
         buffer dd ?
@@ -1068,7 +1073,7 @@ proc HttpRequest uses ebx esi edi,url,method,headers,body
     mov [buffer],0
     mov [total],0
     mov [capacity],65537
-    stdcall NetStart,[url],[method],[headers],[body],addr handles,0,httpStatus
+    stdcall NetStart,[url],[method],[headers],[body],addr handles,[allowRedirect],httpStatus
     test eax,eax
     jz .fail
     invoke GetProcessHeap
@@ -1275,8 +1280,77 @@ proc CopyVerifiedFile uses ebx esi edi,source,destination,digest
  ret
 endp
 
+; Percent-encode spaces, brackets and non-ASCII bytes in an HTTPS URL path
+; (CurseForge/Modrinth APIs frequently return downloadUrls with literal spaces).
+proc NetEncodeUrl uses ebx esi edi,srcA,dstA,cap
+    mov esi,[srcA]
+    mov edi,[dstA]
+    mov ebx,[cap]
+    cmp ebx,2
+    jb .bad
+    dec ebx
+.loop:
+    movzx eax,byte [esi]
+    test al,al
+    jz .done
+    inc esi
+    cmp al,32
+    je .enc
+    cmp al,'['
+    je .enc
+    cmp al,']'
+    je .enc
+    cmp al,'{'
+    je .enc
+    cmp al,'}'
+    je .enc
+    cmp al,'^'
+    je .enc
+    cmp al,'`'
+    je .enc
+    cmp al,'"'
+    je .enc
+    cmp al,'<'
+    je .enc
+    cmp al,'>'
+    je .enc
+    cmp al,'|'
+    je .enc
+    cmp al,127
+    jae .enc
+    cmp al,32
+    jb .bad
+    test ebx,ebx
+    jz .bad
+    stosb
+    dec ebx
+    jmp .loop
+.enc:
+    cmp ebx,3
+    jb .bad
+    mov byte [edi],'%'
+    mov edx,eax
+    shr edx,4
+    mov dl,[cHex+edx]
+    mov [edi+1],dl
+    and eax,15
+    mov dl,[cHex+eax]
+    mov [edi+2],dl
+    add edi,3
+    sub ebx,3
+    jmp .loop
+.done:
+    mov byte [edi],0
+    mov eax,1
+    ret
+.bad:
+    xor eax,eax
+    ret
+endp
+
 proc HttpDownload uses ebx esi edi,urlA,path,expected
     locals
+        urlEnc rb 8192
         urlW rw 8192
         temp rw 2048
         parent rw 2048
@@ -1304,7 +1378,10 @@ proc HttpDownload uses ebx esi edi,urlA,path,expected
     mov eax,1
     ret
 .url:
-    invoke MultiByteToWideChar,65001,8,[urlA],-1,addr urlW,8192
+    stdcall NetEncodeUrl,[urlA],addr urlEnc,8192
+    test eax,eax
+    jz .done
+    invoke MultiByteToWideChar,65001,8,addr urlEnc,-1,addr urlW,8192
     test eax,eax
     jz .done
     invoke lstrlenW,[path]

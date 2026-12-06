@@ -108,24 +108,6 @@ proc PsRememberMod uses ebx esi edi,record,target
  stdcall ModAppend,addr relative,512,eax
  test eax,eax
  jz .done
- cmp [modProvider],0
- je .modrinth
- mov eax,[modSelectedProject]
- cmp eax,[modProjectCount]
- jae .done
- imul eax,MP_SIZE
- add eax,modProjects
- stdcall ModNumber,eax
- test eax,eax
- jz .done
- mov esi,eax
- stdcall ModNumber,ebx
- test eax,eax
- jz .done
- cinvoke wsprintfA,psRecord,psCfReceipt,addr relative,esi,eax
- mov esi,2
- jmp .save
-.modrinth:
  invoke CreateFileW,[target],GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,00200000h,0
  cmp eax,-1
  je .done

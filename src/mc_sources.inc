@@ -8,13 +8,16 @@ mcsData db 'https://piston-data.mojang.com/',0
 mcsLauncher db 'https://launcher.mojang.com/',0
 mcsLauncherMeta db 'https://launchermeta.mojang.com/',0
 mcsLibraries db 'https://libraries.minecraft.net/',0
+mcsFabricMaven db 'https://maven.fabricmc.net/',0
+mcsForgeMaven db 'https://maven.minecraftforge.net/',0
+mcsNeoMaven db 'https://maven.neoforged.net/releases/',0
 mcsResources db 'https://resources.download.minecraft.net/',0
 mcsMirror db 'https://bmclapi2.bangbang93.com/',0
 mcsMaven db 'https://bmclapi2.bangbang93.com/maven/',0
 mcsLibraryMirror db 'https://bmclapi2.bangbang93.com/libraries/',0
 mcsAssetMirror db 'https://bmclapi2.bangbang93.com/assets/',0
 mcsMetaHosts dd mcsMeta,mcsData,mcsLauncher,mcsLauncherMeta,0
-mcsLibraryHosts dd mcsLibraries,mcsMeta,mcsData,0
+mcsLibraryHosts dd mcsLibraries,mcsMeta,mcsData,mcsFabricMaven,mcsForgeMaven,mcsNeoMaven,0
 mcsAssetHosts dd mcsResources,0
 mcsManifestMirror du 'https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json',0
 mcsManifestOfficial du 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',0

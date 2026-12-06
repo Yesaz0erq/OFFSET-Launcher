@@ -719,7 +719,7 @@ proc PaintAccount,dc
  stdcall Button,[dc],sSkinChoose,696,210,368,44,1
  mov [segLabels],sSkinClassic
  mov [segLabels+4],sSkinSlim
- stdcall Segmented,696,282,368,40,2,7,segLabels,[accountUiModel],[fBody]
+ stdcall Segmented,696,282,368,40,2,12,segLabels,[accountUiModel],[fBody]
  stdcall TextDraw,sSkinLocalNote,696,344,368,50,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
  mov eax,sSkinApply
  cmp [busy],0

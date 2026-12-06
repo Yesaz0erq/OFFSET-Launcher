@@ -113,7 +113,7 @@ proc SplashEnsureCache uses ebx,screen,w,h
     stdcall SplashBuildLayers,[screen],[w],[h]
     jmp .done
 .minecraft:
-    stdcall FillRR,0,0,1120,760,0,[themeHeroARGB]
+    stdcall FillRRGrad,0,0,1120,760,0,[themeHeroARGB],[themeBlueprintEnd]
     stdcall GfxEnd
 .done:
     ret
@@ -533,7 +533,8 @@ proc PaintSplash uses ebx esi edi
 .minecraft:
     cmp [splashCovering],0
     jne .mark
-    stdcall FillRR,[px],[py],[pw],[ph],[pr],[themeHeroARGB]
+    stdcall FillRRGrad,[px],[py],[pw],[ph],[pr],[themeHeroARGB],[themeBlueprintEnd]
+    stdcall ClipRR,[px],[py],[pw],[ph],[pr]
     mov eax,[px]
     add eax,[pw]
     mov ecx,[py]
@@ -541,7 +542,7 @@ proc PaintSplash uses ebx esi edi
     mov edx,[m]
     imul edx,255
     shr edx,10
-    stdcall DrawWorldScene,eax,ecx,8,edx
+    stdcall DrawThemeScene,eax,ecx,8,edx
 .mark:
     mov eax,[size]
     shr eax,1
@@ -550,8 +551,8 @@ proc PaintSplash uses ebx esi edi
     mov edi,[lcy]
     sub edi,eax
     mov ebx,255
-    cmp [themeStyle],STYLE_MINECRAFT
-    jne .opacity
+    cmp [themeStyle],STYLE_BLUEPRINT
+    je .opacity
     mov eax,[m]
     imul eax,255
     shr eax,10
@@ -586,10 +587,7 @@ proc PaintSplash uses ebx esi edi
     jz .done
     mov [wordLvl],ebx
     mov eax,[themeHeroARGB]
-    cmp [themeStyle],STYLE_BLUEPRINT
-    jne @f
     stdcall Mix,eax,[themeBlueprintEnd],128
-@@:
     stdcall ArgbToCR,eax
     mov [bgCR],eax
     stdcall Mix,[bgCR],0ECE8E3h,[wordLvl]

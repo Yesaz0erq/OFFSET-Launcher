@@ -11,32 +11,25 @@ pcContext dd 0
 pcResponse dd 0
 pcRoot dd 0
 pcMrSearch db 'https://api.modrinth.com/v2/search?limit=20&query=',0
-pcCfSearch db 'https://api.curseforge.com/v1/mods/search?gameId=432&classId=4471&sortField=2&sortOrder=desc&pageSize=20&index=',0
+pcMrSearchMirror db 'https://mod.mcimirror.top/modrinth/v2/search?limit=20&query=',0
 pcMrProject db 'https://api.modrinth.com/v2/project/',0
-pcCfProject db 'https://api.curseforge.com/v1/mods/',0
+pcMrProjectMirror db 'https://mod.mcimirror.top/modrinth/v2/project/',0
 pcFacetParam db '&facets=',0
 pcFacets db '[["project_type:modpack"]',0
 pcFacetGame db ',["versions:',0
 pcFacetLoader db ',["categories:',0
 pcFacetEnd db '"]',0
 pcClose db ']',0
-pcCfQuery db '&searchFilter=',0
-pcCfGame db '&gameVersion=',0
-pcCfLoader db '&modLoaderType=',0
 pcOffsetParam db '&offset=',0
 pcMrVersion db '/version?include_changelog=false',0
-pcCfVersion db '/files?pageSize=50&index=0',0
 pcMrWebsite db 'https://modrinth.com/modpack/',0
-pcCfWebsite db 'https://www.curseforge.com/minecraft/modpacks/',0
-pcCfBare db 'https://curseforge.com/minecraft/modpacks/',0
 pcType db 'modpack',0
 pcFmt db '%u',0
 pcMrpack db '.mrpack',0
-pcZip db '.zip',0
 pcSearchStatus db '正在搜索整合包…',0
 pcVersionStatus db '正在读取整合包版本…',0
 pcReadyStatus db '整合包列表已更新。',0
-pcFailureStatus db '整合包请求失败，请检查网络或接口密钥。',0
+pcFailureStatus db '整合包请求失败，请检查网络连接后重试。',0
 pcSelectStatus db '请选择整合包及可下载版本。',0
 pcDownloadStatus db '正在下载整合包…',0
 pcCancelStatus db '整合包任务已取消。',0
@@ -77,19 +70,7 @@ proc PcRequest
  invoke MultiByteToWideChar,65001,8,pcUrl,-1,pcUrlW,8192
  test eax,eax
  jz .bad
- cmp [packProvider],0
- jne .curse
  stdcall HttpRequest,pcUrlW,0,mrHeader,0
- jmp .response
-.curse:
- stdcall CfMakeHeaders
- test eax,eax
- jz .bad
- stdcall HttpRequest,pcUrlW,0,cfHeadersW,0
- mov [pcResponse],eax
- stdcall CfWipeHeaders
- mov eax,[pcResponse]
-.response:
  mov [pcResponse],eax
  test eax,eax
  jz .bad
@@ -227,12 +208,56 @@ proc PackSearch uses ebx esi edi
  cmp [packProvider],1
  ja .bad
  stdcall SetStatusA,pcSearchStatus
- cmp [packProvider],1
- je .curse
- invoke lstrcpyA,pcUrl,pcMrSearch
- stdcall ModUrlEncode,packQuery,pcEncoded,3072
+ ; Support pasting a direct Modrinth modpack link!
+ stdcall CnExtractModrinthSlug,packQuery,mrSlugBuf,128
+ test eax,eax
+ jz .packQuerySearch
+ invoke lstrcpyA,pcUrl,pcMrProject
+ stdcall ModAppend,pcUrl,8192,mrSlugBuf
+ stdcall PcRequest
+ test eax,eax
+ jnz .gotDirectPack
+ stdcall PcCancelled
+ test eax,eax
+ jnz .done
+ invoke lstrcpyA,pcUrl,pcMrProjectMirror
+ stdcall ModAppend,pcUrl,8192,mrSlugBuf
+ stdcall PcRequest
+ test eax,eax
+ jz .done
+.gotDirectPack:
+ stdcall JsonGet,[pcContext],[pcRoot],mrKProjectType
+ stdcall MrCopy,[pcContext],eax,pcValue,2048
+ invoke lstrcmpA,pcValue,pcType
+ test eax,eax
+ jnz .bad
+ stdcall JsonGet,[pcContext],[pcRoot],mrKId
+ stdcall MrCopy,[pcContext],eax,packProjects,64
+ stdcall MrValidId,packProjects
+ test eax,eax
+ jz .bad
+ mov byte [mrSlugBuf],0
+ stdcall JsonGet,[pcContext],[pcRoot],mrKSlug
+ stdcall MrCopy,[pcContext],eax,mrSlugBuf,128
+ stdcall JsonGet,[pcContext],[pcRoot],mrKTitle
+ stdcall MrCopy,[pcContext],eax,packProjects+MP_TITLE,320
+ test eax,eax
+ jle .bad
+ stdcall JsonGet,[pcContext],[pcRoot],mrKDescription
+ stdcall MrCopy,[pcContext],eax,packProjects+MP_DESC,512
+ invoke lstrcpyA,packProjects+MP_URL,pcMrWebsite
+ stdcall ModAppend,packProjects+MP_URL,512,packProjects
+ stdcall CnDecorateTitle,packProjects,mrSlugBuf
+ mov [packProjectCount],1
+ mov [packTotal],1
+ stdcall MrTranslateBatch,packProjects,1
+ jmp .success
+.packQuerySearch:
+ stdcall CnResolve,packQuery
+ stdcall ModUrlEncode,eax,pcEncoded,3072
  cmp eax,-1
  je .bad
+ invoke lstrcpyA,pcUrl,pcMrSearch
  stdcall ModAppend,pcUrl,8192,pcEncoded
  invoke lstrcpyA,pcFilter,pcFacets
  cmp byte [packGameVersion],0
@@ -256,39 +281,30 @@ proc PackSearch uses ebx esi edi
  stdcall ModAppend,pcUrl,8192,pcOffsetParam
  cinvoke wsprintfA,pcNumber,pcFmt,[packOffset]
  stdcall ModAppend,pcUrl,8192,pcNumber
- jmp .request
-.curse:
- invoke lstrcpyA,pcUrl,pcCfSearch
- cinvoke wsprintfA,pcNumber,pcFmt,[packOffset]
- stdcall ModAppend,pcUrl,8192,pcNumber
- stdcall PcAppendFilter,pcUrl,pcCfQuery,packQuery
+ stdcall PcRequest
  test eax,eax
- jz .bad
- stdcall PcAppendFilter,pcUrl,pcCfGame,packGameVersion
- stdcall PcLoaderCode
+ jnz .gotSearch
+ stdcall PcCancelled
  test eax,eax
- jz .request
- cinvoke wsprintfA,pcNumber,pcFmt,eax
- stdcall ModAppend,pcUrl,8192,pcCfLoader
+ jnz .done
+ ; Fallback to keyless MCIM Modrinth mirror
+ invoke lstrcpyA,pcUrl,pcMrSearchMirror
+ stdcall CnResolve,packQuery
+ stdcall ModUrlEncode,eax,pcEncoded,3072
+ stdcall ModAppend,pcUrl,8192,pcEncoded
+ stdcall ModAppend,pcUrl,8192,pcFacetParam
+ stdcall ModUrlEncode,pcFilter,pcEncoded,3072
+ stdcall ModAppend,pcUrl,8192,pcEncoded
+ stdcall ModAppend,pcUrl,8192,pcOffsetParam
  stdcall ModAppend,pcUrl,8192,pcNumber
-.request:
  stdcall PcRequest
  test eax,eax
  jz .done
- cmp [packProvider],0
- jne .cfList
+.gotSearch:
  stdcall JsonGet,[pcContext],[pcRoot],mrKTotal
  stdcall JsonInt,[pcContext],eax
  mov [packTotal],eax
  stdcall JsonGet,[pcContext],[pcRoot],mrKHits
- jmp .list
-.cfList:
- stdcall JsonGet,[pcContext],[pcRoot],cfKPagination
- stdcall JsonGet,[pcContext],eax,cfKTotal
- stdcall JsonInt,[pcContext],eax
- mov [packTotal],eax
- stdcall JsonGet,[pcContext],[pcRoot],cfKData
-.list:
  mov [list],eax
  test eax,eax
  jz .bad
@@ -316,8 +332,6 @@ proc PackSearch uses ebx esi edi
  imul eax,[packProjectCount],MP_SIZE
  add eax,packProjects
  mov [record],eax
- cmp [packProvider],0
- jne .cfItem
  stdcall JsonGet,[pcContext],[item],mrKProjectType
  stdcall MrCopy,[pcContext],eax,pcValue,2048
  invoke lstrcmpA,pcValue,pcType
@@ -328,76 +342,31 @@ proc PackSearch uses ebx esi edi
  stdcall MrValidId,[record]
  test eax,eax
  jz .next
- mov ebx,mrKTitle
- jmp .title
-.cfItem:
- stdcall JsonGet,[pcContext],[item],cfKGame
- stdcall JsonInt,[pcContext],eax
- cmp eax,432
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKClass
- stdcall JsonInt,[pcContext],eax
- cmp eax,4471
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKAvailable
- stdcall JsonBool,[pcContext],eax
- cmp eax,1
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKId
- stdcall JsonInt,[pcContext],eax
- test eax,eax
- jle .next
- cinvoke wsprintfA,[record],pcFmt,eax
- mov ebx,cfKName
-.title:
- stdcall JsonGet,[pcContext],[item],ebx
+ stdcall JsonGet,[pcContext],[item],mrKTitle
  mov ebx,[record]
  add ebx,MP_TITLE
  stdcall MrCopy,[pcContext],eax,ebx,320
  test eax,eax
  jle .next
- mov ebx,mrKDescription
- cmp [packProvider],0
- je .summary
- mov ebx,cfKSummary
-.summary:
- stdcall JsonGet,[pcContext],[item],ebx
+ stdcall JsonGet,[pcContext],[item],mrKDescription
  mov ebx,[record]
  add ebx,MP_DESC
  stdcall MrCopy,[pcContext],eax,ebx,512
- cmp [packProvider],0
- jne .cfWebsite
  mov ebx,[record]
  lea edi,[ebx+MP_URL]
  invoke lstrcpyA,edi,pcMrWebsite
  stdcall ModAppend,edi,512,[record]
- jmp .commit
-.cfWebsite:
- stdcall JsonGet,[pcContext],[item],cfKLinks
- stdcall JsonGet,[pcContext],eax,cfKWebsite
- mov ebx,[record]
- lea edi,[ebx+MP_URL]
- stdcall MrCopy,[pcContext],eax,edi,512
- stdcall CfPrefix,edi,pcCfWebsite
- test eax,eax
- jnz .distribution
- stdcall CfPrefix,edi,pcCfBare
- test eax,eax
- jnz .distribution
- mov byte [edi],0
-.distribution:
- stdcall JsonGet,[pcContext],[item],cfKDistribution
- stdcall JsonBool,[pcContext],eax
- test eax,eax
- jnz .commit
- mov ebx,[record]
- mov dword [ebx+MP_BLOCKED],1
-.commit:
+ mov byte [mrSlugBuf],0
+ stdcall JsonGet,[pcContext],[item],mrKSlug
+ stdcall MrCopy,[pcContext],eax,mrSlugBuf,128
+ stdcall CnDecorateTitle,[record],mrSlugBuf
  inc [packProjectCount]
 .next:
  inc [index]
  jmp .loop
 .success:
+ stdcall CnBoostResults,packProjects,[packProjectCount]
+ stdcall MrTranslateBatch,packProjects,[packProjectCount]
  stdcall SetStatusA,pcReadyStatus
  mov [result],1
  jmp .done
@@ -423,23 +392,18 @@ proc PcArchiveFilename uses ebx esi edi,name,provider
  mov ecx,eax
  rep movsb
  mov byte [edi],0
- mov esi,pcZip
- mov ecx,4
- cmp [provider],0
- jne .suffix
  mov esi,pcMrpack
  mov ecx,7
-.suffix:
  cmp ebx,ecx
  jbe .no
  mov edi,pcFilename
  add edi,ebx
  sub edi,ecx
  push edi
- stdcall CfEqualFold,edi,esi
+ invoke lstrcmpiA,edi,esi
  pop edi
  test eax,eax
- jz .no
+ jnz .no
  mov dword [edi],'.jar'
  mov byte [edi+4],0
  stdcall ModSafeFilename,pcFilename
@@ -450,7 +414,7 @@ proc PcArchiveFilename uses ebx esi edi,name,provider
 endp
 
 proc PcCompatible uses ebx esi,object
- local list:DWORD,count:DWORD,index:DWORD,matchedGame:DWORD,matchedLoader:DWORD
+ local matchedGame:DWORD,matchedLoader:DWORD
  mov [matchedGame],1
  mov [matchedLoader],1
  cmp byte [packGameVersion],0
@@ -461,8 +425,6 @@ proc PcCompatible uses ebx esi,object
  je .get
  mov [matchedLoader],0
 .get:
- cmp [packProvider],0
- jne .curse
  stdcall JsonGet,[pcContext],[object],mrKVersions
  cmp byte [packGameVersion],0
  je .mrLoader
@@ -474,44 +436,14 @@ proc PcCompatible uses ebx esi,object
  stdcall JsonGet,[pcContext],[object],mrKLoaders
  stdcall MrHasValue,[pcContext],eax,packLoader
  mov [matchedLoader],eax
- jmp .done
-.curse:
- stdcall JsonGet,[pcContext],[object],cfKGameVersions
- mov [list],eax
- stdcall JsonCount,[pcContext],eax
- cmp eax,1024
- ja .no
- mov [count],eax
- mov [index],0
-.tags:
- mov eax,[index]
- cmp eax,[count]
- jae .done
- stdcall JsonAt,[pcContext],[list],eax
- stdcall MrCopy,[pcContext],eax,pcValue,2048
- invoke lstrcmpA,pcValue,packGameVersion
- test eax,eax
- jnz .tagLoader
- mov [matchedGame],1
-.tagLoader:
- stdcall CfEqualFold,pcValue,packLoader
- test eax,eax
- jz .tagNext
- mov [matchedLoader],1
-.tagNext:
- inc [index]
- jmp .tags
 .done:
  mov eax,[matchedGame]
  and eax,[matchedLoader]
  ret
-.no:
- xor eax,eax
- ret
 endp
 
 proc PackVersions uses ebx esi edi
- local result:DWORD,list:DWORD,count:DWORD,index:DWORD,item:DWORD,record:DWORD,project:DWORD,files:DWORD,fileCount:DWORD,fileIndex:DWORD,file:DWORD,hashes:DWORD,hashCount:DWORD,hashIndex:DWORD,hash:DWORD
+ local result:DWORD,list:DWORD,count:DWORD,index:DWORD,item:DWORD,record:DWORD,project:DWORD,files:DWORD,fileCount:DWORD,fileIndex:DWORD,file:DWORD
  mov [result],0
  mov [packFileCount],0
  mov [packSelectedFile],-1
@@ -531,41 +463,27 @@ proc PackVersions uses ebx esi edi
  stdcall PcLoaderCode
  cmp eax,-1
  je .bad
- cmp [packProvider],0
- jne .cfUrl
  stdcall MrValidId,[project]
  test eax,eax
  jz .bad
  invoke lstrcpyA,pcUrl,pcMrProject
  stdcall ModAppend,pcUrl,8192,[project]
  stdcall ModAppend,pcUrl,8192,pcMrVersion
- jmp .request
-.cfUrl:
- cmp [packProvider],1
- jne .bad
- stdcall ModNumber,[project]
- test eax,eax
- jz .bad
- invoke lstrcpyA,pcUrl,pcCfProject
- stdcall ModAppend,pcUrl,8192,[project]
- stdcall ModAppend,pcUrl,8192,pcCfVersion
- stdcall PcAppendFilter,pcUrl,pcCfGame,packGameVersion
- stdcall PcLoaderCode
- test eax,eax
- jz .request
- cinvoke wsprintfA,pcNumber,pcFmt,eax
- stdcall ModAppend,pcUrl,8192,pcCfLoader
- stdcall ModAppend,pcUrl,8192,pcNumber
-.request:
  stdcall SetStatusA,pcVersionStatus
  stdcall PcRequest
  test eax,eax
+ jnz .gotVer
+ stdcall PcCancelled
+ test eax,eax
+ jnz .done
+ invoke lstrcpyA,pcUrl,pcMrProjectMirror
+ stdcall ModAppend,pcUrl,8192,[project]
+ stdcall ModAppend,pcUrl,8192,pcMrVersion
+ stdcall PcRequest
+ test eax,eax
  jz .done
+.gotVer:
  mov eax,[pcRoot]
- cmp [packProvider],0
- je .list
- stdcall JsonGet,[pcContext],eax,cfKData
-.list:
  mov [list],eax
  stdcall JsonCount,[pcContext],eax
  cmp eax,20000
@@ -586,8 +504,6 @@ proc PackVersions uses ebx esi edi
  imul eax,[packFileCount],MF_SIZE
  add eax,packFiles
  mov [record],eax
- cmp [packProvider],0
- jne .cfItem
  stdcall JsonGet,[pcContext],[item],mrKFiles
  mov [files],eax
  stdcall JsonCount,[pcContext],eax
@@ -658,105 +574,6 @@ proc PackVersions uses ebx esi edi
 .fileNext:
  inc [fileIndex]
  jmp .fileLoop
-.cfItem:
- stdcall JsonGet,[pcContext],[item],cfKGame
- stdcall JsonInt,[pcContext],eax
- cmp eax,432
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKMod
- stdcall JsonInt,[pcContext],eax
- mov ebx,eax
- stdcall ModNumber,[project]
- cmp eax,ebx
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKAvailable
- stdcall JsonBool,[pcContext],eax
- cmp eax,1
- jne .next
- stdcall JsonGet,[pcContext],[item],cfKEarly
- stdcall JsonBool,[pcContext],eax
- cmp eax,1
- je .next
- stdcall JsonGet,[pcContext],[item],cfKServer
- stdcall JsonBool,[pcContext],eax
- cmp eax,1
- je .next
- stdcall JsonGet,[pcContext],[item],cfKFileName
- mov ebx,[record]
- add ebx,MF_NAME
- stdcall MrCopy,[pcContext],eax,ebx,256
- test eax,eax
- jle .next
- stdcall PcArchiveFilename,ebx,1
- test eax,eax
- jz .next
- stdcall JsonGet,[pcContext],[item],cfKId
- stdcall JsonInt,[pcContext],eax
- test eax,eax
- jle .next
- cinvoke wsprintfA,[record],pcFmt,eax
- stdcall JsonGet,[pcContext],[item],cfKDisplay
- mov ebx,[record]
- add ebx,MF_TITLE
- stdcall MrCopy,[pcContext],eax,ebx,320
- test eax,eax
- jle .next
- stdcall JsonGet,[pcContext],[item],cfKRelease
- stdcall JsonInt,[pcContext],eax
- cmp eax,1
- jb .next
- cmp eax,3
- ja .next
- mov ebx,[record]
- mov [ebx+MF_KIND],eax
- mov esi,[project]
- mov eax,[esi+MP_BLOCKED]
- mov [ebx+MF_BLOCKED],eax
- stdcall JsonGet,[pcContext],[item],cfKDownload
- lea ebx,[ebx+MF_URL]
- stdcall MrCopy,[pcContext],eax,ebx,2048
- stdcall ModTrustedUrl,ebx,1
- test eax,eax
- jz .blocked
- mov ebx,[record]
- cmp dword [ebx+MF_BLOCKED],0
- je .cfHashes
-.blocked:
- mov ebx,[record]
- mov byte [ebx+MF_URL],0
- mov dword [ebx+MF_BLOCKED],1
-.cfHashes:
- stdcall JsonGet,[pcContext],[item],cfKHashes
- mov [hashes],eax
- stdcall JsonCount,[pcContext],eax
- cmp eax,32
- ja .noHash
- mov [hashCount],eax
- mov [hashIndex],0
-.hashLoop:
- mov eax,[hashIndex]
- cmp eax,[hashCount]
- jae .noHash
- stdcall JsonAt,[pcContext],[hashes],eax
- mov [hash],eax
- stdcall JsonGet,[pcContext],eax,cfKAlgo
- stdcall JsonInt,[pcContext],eax
- cmp eax,1
- jne .hashNext
- stdcall JsonGet,[pcContext],[hash],cfKValue
- mov ebx,[record]
- add ebx,MF_SHA1
- stdcall MrCopy,[pcContext],eax,ebx,64
- stdcall ModIsSha1,ebx
- test eax,eax
- jnz .commit
-.hashNext:
- inc [hashIndex]
- jmp .hashLoop
-.noHash:
- mov ebx,[record]
- mov byte [ebx+MF_SHA1],0
- mov dword [ebx+MF_BLOCKED],1
 .commit:
  inc [packFileCount]
 .next:

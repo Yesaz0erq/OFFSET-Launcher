@@ -35,6 +35,11 @@ WB_CLOSE_X = 1078
 A_CLOSE = 0FFE5484Dh
 STYLE_MINECRAFT = 0
 STYLE_BLUEPRINT = 1
+STYLE_CREATE    = 2
+STYLE_TWILIGHT  = 3
+STYLE_MEKANISM  = 4
+STYLE_AE2       = 5
+STYLE_COUNT     = 6
 include 'palette.inc'
 
 section '.data' data readable writeable
@@ -107,8 +112,8 @@ eyebrowMods du '05 / MODS',0
 sheetFmt du 'SHEET %u / 09',0
 monoWorkspace du 'WORKSPACE',0
 monoTagline du 'MINECRAFT LAUNCHER',0
-monoBuild du 'x86 / WIN32 / 1.0.0',0
-monoDrawing du 'DWG OFFSET-001    SCALE 1:1    REV 1.0',0
+monoBuild du 'x86 / WIN32 / 1.1.0',0
+monoDrawing du 'DWG OFFSET-001    SCALE 1:1    REV 1.1',0
 monoFigure du 'FIG. 01',0
 monoRadius du 'R 66',0
 downloadUiStats rd 2
@@ -120,11 +125,11 @@ monoSession du 'B',0
 eyebrowPacks du '06 / MODPACKS',0
 eyebrowPersonal du '07 / PERSONALIZE',0
 eyebrowDetails du 'PROJECT / DETAILS',0
-; Page ids behind the compact sidebar: Home, Versions, Account, Settings,
-; Mods, Packs and Servers. Settings owns the secondary pages.
-navPageIds dd 0,1,2,3,4,5,8
+; Page ids behind the compact sidebar: Play, Versions, Mods, Modpacks, Servers,
+; Account and Settings (which owns Personalize & Logs).
+navPageIds dd 0,1,4,5,8,2,3
 navKeys du '1',0,'2',0,'3',0,'4',0,'5',0,'6',0,'7',0
-navLabels dd sHome,sVersions,sAccount,sSettings,sMods,sPacks,sServersHeading
+navLabels dd sHome,sVersions,sMods,sPacks,sServersHeading,sAccount,sSettings
 segLabels dd 4 dup(0)
 createControls dd 0
 modTab dd 0
@@ -135,7 +140,7 @@ hModLoader dd 0
 hModProjects dd 0
 hModFiles dd 0
 hModLocal dd 0
-hCurseKey dd 0
+hModSwitch dd 0
 modControls dd 7 dup(0)
 listClass du 'LISTBOX',0
 modFabric db 'fabric',0
@@ -206,7 +211,6 @@ start:
     stdcall ThemeLoad
     stdcall AuthLoad
     stdcall ModsInit
-    stdcall ModsLoadKey
     stdcall SidebarLoad
     stdcall SplashInit
     invoke lstrcpyW,statusText,sReady
@@ -574,12 +578,7 @@ proc SyncPage
     invoke ShowWindow,[hPlayer],SW_SHOW
     jmp .done
 .versions:
-    cmp [vmActive],0
-    jne .versionPage
     stdcall ShowVersionControls
-    jmp .done
-.versionPage:
-    stdcall ShowVersionPageControls
     jmp .done
 .account:
     stdcall ShowAccountControls
@@ -654,7 +653,7 @@ proc NavIndexFromPage page
     mov eax,ecx
     ret
 .settings:
-    mov eax,3
+    mov eax,6
     ret
 endp
 
@@ -672,7 +671,7 @@ proc PullSettings uses ebx
     jae .badPath
     invoke lstrcpyW,gameDir,pathBuffer
     invoke GetWindowTextW,[hJava],javaPath,1024
-    invoke GetWindowTextW,[hJvmArgs],jvmArgs,2048
+    invoke GetWindowTextW,[hJvmArgs],jvmArgs,4096
     invoke GetWindowTextW,[hMemory],textBuffer,64
     stdcall MemoryDetect
     stdcall MemoryParseW,textBuffer
@@ -745,21 +744,26 @@ proc PaintFixedHeader
     stdcall PageHeader,eyebrowHome,sHeading,1
     jmp .done
 .versions:
-    cmp [vmActive],0
-    jne .versionPage
-    stdcall PageHeader,eyebrowVersions,sVersions,2
-    jmp .done
-.versionPage:
-    stdcall PageHeader,vmEyebrow,vmTitleW,2
+    stdcall PageHeader,eyebrowVersions,sVersionHeading,2
     jmp .done
 .account:
     stdcall PageHeader,eyebrowAccount,sAccountHeading,3
     jmp .done
 .mods:
+    cmp [detailActive],0
+    jne .detailHeader5
     stdcall PageHeader,eyebrowMods,sModHeading,5
     jmp .done
+.detailHeader5:
+    stdcall PageHeader,eyebrowDetails,sDetailHeading,5
+    jmp .done
 .packs:
+    cmp [detailActive],0
+    jne .detailHeader6
     stdcall PageHeader,eyebrowPacks,sPacks,6
+    jmp .done
+.detailHeader6:
+    stdcall PageHeader,eyebrowDetails,sDetailHeading,6
     jmp .done
 .personal:
     stdcall PageHeader,eyebrowPersonal,sPersonalHeading,7
@@ -827,7 +831,7 @@ proc LoadSettings
     stdcall GetIniPath
     invoke GetPrivateProfileStringW,sectionName,kGame,gameDir,gameDir,1024,iniPath
     invoke GetPrivateProfileStringW,sectionName,kJava,javaPath,javaPath,1024,iniPath
-    invoke GetPrivateProfileStringW,sectionName,kJvmArgs,emptyW,jvmArgs,2048,iniPath
+    invoke GetPrivateProfileStringW,sectionName,kJvmArgs,emptyW,jvmArgs,4096,iniPath
     invoke GetPrivateProfileStringW,sectionName,kName,emptyW,textBuffer,256,iniPath
     cmp word [textBuffer],0
     jne .name
@@ -1141,7 +1145,20 @@ proc StartWorker uses ebx,callback
     je .workerReady
     cmp [modAction],2
     je .workerReady
+    cmp [modAction],6
+    je .workerReady
+    cmp [modAction],8
+    je .workerReady
 .otherSettings:
+    cmp [callback],VmModsWorker
+    jne .notVmMods
+    cmp [vmModsAction],3
+    je .workerReady
+    cmp [vmModsAction],5
+    je .workerReady
+.notVmMods:
+    cmp [callback],DetailWorker
+    je .workerReady
     cmp [callback],ServersUiWorker
     je .workerReady
     cmp [callback],VmLoaderWorker
@@ -1152,8 +1169,20 @@ proc StartWorker uses ebx,callback
     je .workerReady
     cmp [callback],AccountLoginWorker
     je .accountClient
+    cmp [callback],VersionWorker
+    jne .packSettings
+    cmp [versionUiAction],1
+    je .workerReady
+    cmp [versionUiAction],2
+    je .workerReady
+    jmp .saveWorkerSettings
+.packSettings:
     cmp [callback],PackWorker
     jne .saveWorkerSettings
+    cmp [packUiAction],1
+    je .workerReady
+    cmp [packUiAction],2
+    je .workerReady
     cmp [packUiAction],5
     je .workerReady
     cmp [packUiAction],6
@@ -1171,6 +1200,7 @@ proc StartWorker uses ebx,callback
     stdcall AuthValidateClient
     test eax,eax
     jz .accountClientBad
+    stdcall EnsureSettingsIni
     invoke MultiByteToWideChar,65001,0,clientId,-1,textBuffer,2048
     invoke WritePrivateProfileStringW,sectionName,kClient,textBuffer,iniPath
     jmp .workerReady
@@ -1332,7 +1362,13 @@ proc TextDraw uses ebx esi,str,x,y,w,h,font,color,flags,extra
     stdcall Scale,[extra]
     invoke SetTextCharacterExtra,[hdc],eax
     mov eax,[flags]
+    test eax,DT_WORDBREAK
+    jnz .drawMulti
     or eax,DT_VCENTER+DT_SINGLELINE+DT_END_ELLIPSIS+DT_NOPREFIX
+    jmp .drawText
+.drawMulti:
+    or eax,DT_NOPREFIX
+.drawText:
     invoke DrawTextW,[hdc],[str],-1,addr rect,eax
     invoke SetTextCharacterExtra,[hdc],0
     invoke SelectObject,[hdc],esi
@@ -1393,8 +1429,13 @@ proc Button uses ebx esi edi,dc,str,x,y,w,h,primary
     mov [lo],eax
     mov [ink],T_WHITE
 .colors:
-    cmp [themeStyle],STYLE_MINECRAFT
+    mov eax,[themeStyle]
+    cmp eax,STYLE_MINECRAFT
     je .blockButton
+    cmp eax,STYLE_CREATE
+    je .machinedButton
+    cmp eax,STYLE_MEKANISM
+    je .machinedButton
     mov eax,[h]
     shr eax,1
     cmp [h],44
@@ -1433,7 +1474,60 @@ proc Button uses ebx esi edi,dc,str,x,y,w,h,primary
     add eax,edi
     stdcall TextC,0,[str],[x],eax,[w],[h],[fMedium],[ink]
     ret
+.machinedButton:
+    ; Create / Mekanism machined metallic bevel button with crisp top sheen.
+    mov [rad],5
+    cmp [themeStyle],STYLE_MEKANISM
+    jne @f
+    mov [rad],4
+@@:
+    stdcall HoverLevel,[idx]
+    mov ebx,eax
+    stdcall Mix,[base],[hi],ebx
+    mov esi,eax
+    xor edi,edi
+    mov eax,[idx]
+    cmp eax,-1
+    je .machDraw
+    cmp eax,[pressIdx]
+    jne .machDraw
+    mov esi,[lo]
+    mov edi,1
+.machDraw:
+    ; Bottom metallic bevel base
+    mov eax,[y]
+    add eax,2
+    mov ecx,[h]
+    sub ecx,2
+    stdcall FillRR,[x],eax,[w],ecx,[rad],[lo]
+    ; Main face
+    mov eax,[y]
+    add eax,edi
+    mov ecx,[h]
+    sub ecx,2
+    stdcall FillRR,[x],eax,[w],ecx,[rad],esi
+    ; Top specular highlight line
+    mov eax,34FFFFFFh
+    cmp [primary],0
+    je @f
+    stdcall WithAlpha,[themeBtnTopHi],135
+@@:
+    mov ecx,[x]
+    add ecx,4
+    mov edx,[w]
+    sub edx,8
+    mov ebx,[y]
+    add ebx,edi
+    inc ebx
+    stdcall FillRR,ecx,ebx,edx,1,0,eax
+    mov eax,[y]
+    add eax,edi
+    mov ecx,[h]
+    sub ecx,2
+    stdcall TextC,0,[str],[x],eax,[w],ecx,[fBodyStrong],[ink]
+    ret
 .blockButton:
+    ; Optimized Minecraft 3D tactile block button: crisp pixel border, top specular edge, 3D bottom ledge.
     stdcall HoverLevel,[idx]
     stdcall Mix,[base],[hi],eax
     mov esi,eax
@@ -1447,13 +1541,51 @@ proc Button uses ebx esi edi,dc,str,x,y,w,h,primary
     add edi,2
     mov ebx,2
 .blockFace:
+    ; Outer dark pixel frame (bottom stays anchored at y+h when pressed)
+    mov eax,A_HAIRLINE
+    cmp [primary],0
+    je @f
+    mov eax,0FF152910h
+@@:
+    mov ecx,[h]
+    sub ecx,4
+    add ecx,ebx
+    stdcall FillRR,[x],edi,[w],ecx,0,eax
+    ; Face inset 1px inside frame (store inner width in [rad])
+    mov eax,[w]
+    sub eax,2
+    mov [rad],eax
+    mov ecx,[x]
+    inc ecx
+    mov edx,edi
+    inc edx
     mov eax,[h]
-    sub eax,4
-    stdcall FillRR,[x],edi,[w],eax,0,esi
+    sub eax,5
+    stdcall FillRR,ecx,edx,[rad],eax,0,esi
+    ; Top 2px bright pixel bevel highlight
+    mov eax,38FFFFFFh
+    cmp [primary],0
+    je @f
+    mov eax,[themeBtnTopHi]
+@@:
+    mov ecx,[x]
+    inc ecx
+    mov edx,edi
+    inc edx
+    stdcall FillRR,ecx,edx,[rad],2,0,eax
+    ; Bottom 3D ledge
+    mov ecx,[x]
+    inc ecx
     mov eax,[y]
     add eax,[h]
     sub eax,ebx
-    stdcall FillRR,[x],eax,[w],ebx,0,[lo]
+    mov edx,ebx
+    dec edx
+    cmp edx,1
+    jae @f
+    mov edx,1
+@@:
+    stdcall FillRR,ecx,eax,[rad],edx,0,[lo]
     mov eax,[h]
     sub eax,4
     stdcall TextC,0,[str],[x],edi,[w],eax,[fBodyStrong],[ink]
@@ -1549,14 +1681,20 @@ proc PageHeader uses ebx esi edi,eyebrow,title,sheet
     mov eax,[headerDrawAlpha]
     stdcall Mix,[themeCanvasARGB],[themeCrossARGB],eax
     mov [cross],eax
-    cmp [themeStyle],STYLE_MINECRAFT
-    je .title
+    cmp [themeStyle],STYLE_BLUEPRINT
+    jne .title
     stdcall Mono,[eyebrow],253,34,300,16,[muted]
 .title:
     stdcall Text,0,[title],252,52,640,44,[fHeading],[ink]
     stdcall LineA,252,108,1088,108,[hairline],10
-    cmp [themeStyle],STYLE_MINECRAFT
-    je .done
+    cmp [themeStyle],STYLE_BLUEPRINT
+    je .bpHeader
+    ; Subtle themed accent bar along the left segment of the header divider.
+    mov eax,[headerDrawAlpha]
+    stdcall Mix,[themeCanvasARGB],[themeAccentARGB],eax
+    stdcall FillRR,252,107,56,3,1,eax
+    jmp .done
+.bpHeader:
     cinvoke wsprintfW,sheetText,sheetFmt,[sheet]
     stdcall TextDraw,sheetText,888,34,200,16,[fMono],[muted],DT_RIGHT,1
     stdcall LineA,252,104,252,112,[cross],10
@@ -1873,8 +2011,8 @@ proc PaintSidebar uses ebx esi edi
     stdcall Mix,[sideMutedCR],[themeSidebarCR],[fade]
     mov esi,eax
     stdcall TextDraw,monoTagline,73,47,140,14,[fMonoSmall],esi,DT_LEFT,1
-    cmp [themeStyle],STYLE_MINECRAFT
-    je .toggle
+    cmp [themeStyle],STYLE_BLUEPRINT
+    jne .toggle
     stdcall TextDraw,monoWorkspace,25,98,180,14,[fMonoSmall],esi,DT_LEFT,1
 .toggle:
     ; collapse / expand button
@@ -1907,10 +2045,17 @@ proc PaintSidebar uses ebx esi edi
     sar eax,8
     add eax,NAV_TOP
     mov ebx,eax
+    cmp [themeStyle],STYLE_BLUEPRINT
+    je .classicSelection
+    ; Dark-sidebar themed active pill (Minecraft, Create, Twilight, Mekanism, AE2).
+    stdcall FillRR,12,ebx,[pillW],NAV_H,8,[sideSelectBg]
+    stdcall FillRR,12,ebx,4,NAV_H,2,[sideSelectedIcon]
     cmp [themeStyle],STYLE_MINECRAFT
-    jne .classicSelection
-    stdcall FillRR,12,ebx,[pillW],NAV_H,0,0FF3D3938h
-    stdcall FillRR,12,ebx,4,NAV_H,0,0FF86D562h
+    jne .items
+    ; Subtle crisp top bevel highlight for Minecraft nav block.
+    mov eax,[pillW]
+    sub eax,4
+    stdcall FillRR,16,ebx,eax,1,0,22FFFFFFh
     jmp .items
 .classicSelection:
     stdcall Shadow,12,ebx,[pillW],NAV_H,10
@@ -1950,7 +2095,9 @@ proc PaintSidebar uses ebx esi edi
 .item:
     mov eax,[iy]
     add eax,NAV_H/2
-    stdcall NavIcon,[i],[iconX],eax,esi
+    mov ecx,[i]
+    mov ecx,[navPageIds+ecx*4]
+    stdcall NavIcon,ecx,[iconX],eax,esi
     cmp [fade],256
     jae .nextItem
     stdcall Mix,edi,[themeSidebarCR],[fade]
@@ -2032,9 +2179,13 @@ proc PaintHero uses ebx esi edi
     mov [t],eax
     cmp [themeStyle],STYLE_BLUEPRINT
     je .blueprint
-    stdcall FillRR,252,124,836,172,0,[themeHeroARGB]
-    stdcall DrawWorldScene,1088,296,8,255
-    stdcall HeroTextColor,0CEF0CBh
+    stdcall Shadow,252,124,836,172,16
+    stdcall FillRRGrad,252,124,836,172,16,[themeHeroARGB],[themeBlueprintEnd]
+    stdcall ClipRR,252,124,836,172,16
+    stdcall DrawThemeScene,1088,296,8,255
+    stdcall GfxUnclip
+    stdcall StrokeRR,252,124,836,172,16,28FFFFFFh,10
+    stdcall HeroTextColor,[themeHeroLabelCR]
     jmp .version
 .blueprint:
     stdcall Shadow,252,124,836,172,22
@@ -2087,14 +2238,37 @@ proc PaintHero uses ebx esi edi
 @@:
     stdcall HeroTextColor,T_WHITE
     stdcall Text,0,heroText,282,164,560,50,[fHero],eax
-    cmp [themeStyle],STYLE_MINECRAFT
-    jne .blueprintTag
-    stdcall HeroTextColor,0DBE5DBh
-    stdcall Text,0,sHeroTag,284,214,560,22,[fBody],eax
+    ; Show active loader + base MC version subtitle when profile metadata is available.
+    mov eax,sHeroTag
+    cmp dword [homeVersionRecord+VS_VALID],1
+    jne .heroSubReady
+    mov ecx,dword [homeVersionRecord+VS_LOADER]
+    cmp ecx,4
+    jbe @f
+    xor ecx,ecx
+@@:
+    invoke lstrcpyW,textBuffer,dword [vUiNames+ecx*4]
+    invoke lstrcatW,textBuffer,packPreviewSeparator
+    invoke MultiByteToWideChar,65001,0,homeVersionRecord+VS_BASE,-1,accountText,128
+    invoke lstrcatW,textBuffer,accountText
+    cmp dword [homeVersionRecord+VS_ISOLATE],1
+    jne .heroSubBuilt
+    invoke lstrcatW,textBuffer,packPreviewSeparator
+    invoke lstrcatW,textBuffer,sVmIsolated
+.heroSubBuilt:
+    mov eax,textBuffer
+.heroSubReady:
+    push eax
+    cmp [themeStyle],STYLE_BLUEPRINT
+    je .blueprintTag
+    stdcall HeroTextColor,[themeHeroSubCR]
+    pop ecx
+    stdcall Text,0,ecx,284,214,560,22,[fBody],eax
     ret
 .blueprintTag:
     stdcall HeroTextColor,0EEDCCAh
-    stdcall Text,0,sHeroTag,284,214,560,22,[fBody],eax
+    pop ecx
+    stdcall Text,0,ecx,284,214,560,22,[fBody],eax
     stdcall HeroTextColor,0C59B7Ch
     stdcall TextDraw,monoDrawing,285,262,520,14,[fMonoSmall],eax,DT_LEFT,1
     ret
@@ -2335,12 +2509,7 @@ proc PaintInterface uses ebx esi edi,w,h
     stdcall PaintHome
     jmp .content
 .versions:
-    cmp [vmActive],0
-    jne .versionPage
     stdcall PaintVersions,0
-    jmp .content
-.versionPage:
-    stdcall PaintVersionPage,0
     jmp .content
 .account:
     stdcall PaintAccount,0
@@ -2546,8 +2715,12 @@ proc Click uses ebx esi edi,x,y
     stdcall GoPage,eax
     jmp .done
 .folder:
+    ; Opening the game directory is safe unless VmLoaderWorker temporarily points gameDir at scratch.
     cmp [busy],0
-    jne .done
+    je .openFolderOk
+    cmp [workerCallback],VmLoaderWorker
+    je .done
+.openFolderOk:
     cmp [y],642
     ja .done
     stdcall EnsureDirectory,gameDir
@@ -2556,12 +2729,7 @@ proc Click uses ebx esi edi,x,y
 .content:
     cmp [currentPage],1
     jne .modContent
-    cmp [vmActive],0
-    jne .versionPage
     stdcall ClickVersionManager,[x],[y]
-    jmp .done
-.versionPage:
-    stdcall ClickVersionPage,[x],[y]
     jmp .done
 .modContent:
     cmp [currentPage],4
@@ -2594,31 +2762,64 @@ proc Click uses ebx esi edi,x,y
     stdcall ClickAccount,[x],[y]
     jmp .done
 .regularBusy:
-    cmp [busy],0
-    jne .done
-.idle:
-    cmp [currentPage],0
-    je .home
+    ; Non-interfering controls (Personalize, Logs, Language, Home->Versions) stay clickable while loading.
     cmp [currentPage],3
-    jne .settingsControls
-    ; Secondary tools now live inside Settings.
+    jne .chkHomeBusy
     cmp [y],600
-    jb .settingsControls
+    jb .settingsLangBusy
     cmp [y],642
-    ja .settingsControls
+    ja .settingsLangBusy
     cmp [x],458
-    jb .settingsControls
+    jb .settingsLangBusy
     cmp [x],648
     jbe .openPersonal
     cmp [x],664
-    jb .settingsControls
+    jb .settingsLangBusy
     cmp [x],854
-    ja .settingsControls
+    ja .settingsLangBusy
     stdcall GoPage,7
     jmp .done
 .openPersonal:
     stdcall GoPage,6
     jmp .done
+.settingsLangBusy:
+    cmp [y],402
+    jb .settingsBusyGate
+    cmp [y],444
+    ja .settingsBusyGate
+    cmp [x],643
+    jb .settingsBusyGate
+    mov eax,[x]
+    sub eax,643
+    xor edx,edx
+    mov ecx,98
+    div ecx
+    cmp eax,2
+    ja .settingsBusyGate
+    stdcall LangSet,eax
+    jmp .done
+.settingsBusyGate:
+    cmp [busy],0
+    jne .done
+    jmp .settingsControls
+.chkHomeBusy:
+    cmp [busy],0
+    je .idle
+    cmp [currentPage],0
+    jne .done
+    cmp [x],620
+    jb .done
+    cmp [x],714
+    ja .done
+    cmp [y],384
+    jb .done
+    cmp [y],422
+    ja .done
+    stdcall GoPage,1
+    jmp .done
+.idle:
+    cmp [currentPage],0
+    je .home
 .settingsControls:
     ; settings: folder / Java pickers beside their fields
     cmp [x],810
@@ -2667,7 +2868,7 @@ proc Click uses ebx esi edi,x,y
 .saveButton:
     cmp [y],600
     jb .done
-    cmp [y],653
+    cmp [y],642
     ja .done
     cmp [x],252
     jb .done
@@ -2776,8 +2977,6 @@ proc WindowProc uses ebx esi edi,window,message,wparam,lparam
     je .editColor
     cmp [message],WM_CTLCOLORSTATIC
     je .editColor
-    cmp [message],WM_CTLCOLORSTATIC
-    je .staticColor
     cmp [message],WM_STATUS
     je .status
     cmp [message],WM_FINISHED
@@ -2938,11 +3137,6 @@ proc WindowProc uses ebx esi edi,window,message,wparam,lparam
     invoke SetBkMode,[wparam],TRANSPARENT
     mov eax,[inputBrush]
     ret
-.staticColor:
-    invoke SetTextColor,[wparam],T_MUTED
-    invoke SetBkMode,[wparam],TRANSPARENT
-    mov eax,[inputBrush]
-    ret
 .click:
     stdcall ClientToLogical,[lparam]
     mov ebx,eax
@@ -3044,7 +3238,10 @@ proc WindowProc uses ebx esi edi,window,message,wparam,lparam
     mov [authCancel],1
     mov [engineCancel],1
     mov [modCancel],1
+    cmp [busy],0
+    jne @f
     stdcall SaveSettings
+@@:
     invoke DestroyWindow,[window]
     xor eax,eax
     ret
@@ -3091,7 +3288,7 @@ include 'mod_profile.inc'
 include 'mods.inc'
 include 'modrinth.inc'
 include 'mod_aliases.inc'
-include 'curseforge.inc'
+include 'mod_update.inc'
 include 'catalog.inc'
 include 'project_details.inc'
 include 'packs.inc'
@@ -3110,9 +3307,9 @@ resource manifestDirectory,1,LANG_NEUTRAL,manifestData
 icon mainIcon,icon16,'icons\offset-16.ico',icon24,'icons\offset-24.ico',icon32,'icons\offset-32.ico',icon48,'icons\offset-48.ico',icon64,'icons\offset-64.ico',icon256,'icons\offset-256.ico'
 versioninfo versionData,VOS__WINDOWS32,VFT_APP,VFT2_UNKNOWN,LANG_ENGLISH+SUBLANG_DEFAULT,0,\
  'FileDescription','OFFSET Minecraft Launcher',\
- 'FileVersion','1.0.0',\
+ 'FileVersion','1.1.0',\
  'ProductName','OFFSET',\
- 'ProductVersion','1.0.0',\
+ 'ProductVersion','1.1.0',\
  'OriginalFilename','OFFSET.exe'
 resdata manifestData
 file 'app.manifest'

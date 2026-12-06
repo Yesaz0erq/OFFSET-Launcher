@@ -2,23 +2,32 @@
 section '.thdata' data readable writeable
 themeStyle dd STYLE_BLUEPRINT
 themeKeyStyle du 'ThemeStyle',0
-themeStyleNames dd sThemeBlueprint,sThemeMinecraft
+themeGridStyles dd STYLE_BLUEPRINT,STYLE_MINECRAFT,STYLE_CREATE,STYLE_TWILIGHT,STYLE_MEKANISM,STYLE_AE2
+themeGridNames  dd sThemeBlueprint,sThemeMinecraft,sThemeCreate,sThemeTwilight,sThemeMekanism,sThemeAe2
+themeGridAccent dd 0FF0071E3h,0FF3B8526h,0FFC98222h,0FF1A786Bh,0FF0F9AB5h,0FF7C52D4h
+themeGridHero   dd 0FF0D3168h,0FF1B3A4Bh,0FF2E2219h,0FF1A1F3Dh,0FF0F1924h,0FF1F163Dh
+themeStyleDescs dd sThemeDescMinecraft,0,sThemeDescCreate,sThemeDescTwilight,sThemeDescMekanism,sThemeDescAe2
 themeRGB dd 00071E3h
 themeMotion dd 1
 themeAccentARGB dd 0FF0071E3h
 themeAccentHi dd 0FF1A84F0h
 themeAccentLo dd 0FF0062C6h
+themeBtnTopHi dd 0FF6CC349h
 themeAccentSoft dd 0FFE5F0FDh
 themeAccentText dd 0E37100h
 themeFocusARGB dd 400071E3h
 themeHeroARGB dd 0FF0D3168h
 themeBlueprintEnd dd 0FF071B3Eh
+themeHeroLabelCR dd 0CBF0CEh
+themeHeroSubCR dd 0DBE8DDh
 themeDotARGB dd 0FFD3D8E0h
 themeCrossARGB dd 0FFC9CFD9h
+themeCardTopHi dd 0FFFFFFFFh
 sideInkCR dd 0FFFFFFh
 sideMutedCR dd 0C0C5D0h
 sideIconARGB dd 0FFD0C5C0h
-sideSelectedIcon dd 0FF86D562h
+sideSelectedIcon dd 0FF7BE055h
+sideSelectBg dd 0FF312E2Ch
 themeControlLock dd 0
 hThemeColor dd 0
 hThemeName dd 0
@@ -562,11 +571,19 @@ endp
 proc ThemeNative
     local flag:DWORD
     ; Windows 11 frame corners follow the geometry of the selected theme.
-    mov eax,1                              ; DWMWCP_DONOTROUND
+    mov eax,2                              ; DWMWCP_ROUND
     cmp [themeStyle],STYLE_MINECRAFT
-    je @f
-    inc eax                                ; DWMWCP_ROUND
+    jne @f
+    mov eax,1                              ; DWMWCP_DONOTROUND
+    jmp .dwmCorner
 @@:
+    cmp [themeStyle],STYLE_CREATE
+    je .dwmSmall
+    cmp [themeStyle],STYLE_MEKANISM
+    jne .dwmCorner
+.dwmSmall:
+    mov eax,3                              ; DWMWCP_ROUNDSMALL
+.dwmCorner:
     mov [flag],eax
     invoke DwmSetWindowAttribute,[hWnd],33,addr flag,4
     mov [themeRetheme],0
@@ -648,8 +665,17 @@ proc ThemeApply uses ebx
     stdcall ThemeSystemDark
 @@:
     mov [themeDark],eax
-    cmp [themeStyle],STYLE_MINECRAFT
+    mov eax,[themeStyle]
+    cmp eax,STYLE_MINECRAFT
     je .minecraft
+    cmp eax,STYLE_CREATE
+    je .createTheme
+    cmp eax,STYLE_TWILIGHT
+    je .twilightTheme
+    cmp eax,STYLE_MEKANISM
+    je .mekanismTheme
+    cmp eax,STYLE_AE2
+    je .ae2Theme
     stdcall ThemeNormalizeRGB,[themeRGB]
     mov [themeRGB],eax
     or eax,0FF000000h
@@ -761,58 +787,329 @@ proc ThemeApply uses ebx
     mov [sideSelectedIcon],eax
     jmp .colorRefs
 .minecraft:
-    ; Minecraft core colors. The navigation stays charcoal in either mode.
-    mov [themeHeroARGB],0FF192C23h
-    mov [themeSidebarARGB],0FF171615h
-    mov [themeSidelineARGB],0FF3D3938h
+    ; Optimized Minecraft theme: Overworld dawn sky, cobbled deepslate rail, classic emerald bevel.
+    mov [themeHeroARGB],0FF1B3A4Bh
+    mov [themeBlueprintEnd],0FF2E5945h
+    mov [themeHeroLabelCR],0CBF0CEh
+    mov [themeHeroSubCR],0DBE8DDh
+    mov [themeSidebarARGB],0FF1A1918h
+    mov [themeSidelineARGB],0FF3E3B39h
+    mov [sideSelectBg],0FF312E2Ch
     mov [sideInkCR],0FFFFFFh
-    mov [sideMutedCR],0C0C5D0h
-    mov [sideIconARGB],0FFD0C5C0h
-    mov [sideSelectedIcon],0FF86D562h
-    mov [themeAccentARGB],0FF347323h
-    mov [themeAccentHi],0FF397B26h
-    mov [themeAccentLo],0FF224D16h
+    mov [sideMutedCR],0B8C0C8h
+    mov [sideIconARGB],0FFD4CBC4h
+    mov [sideSelectedIcon],0FF7BE055h
+    mov [themeAccentARGB],0FF3B8526h
+    mov [themeAccentHi],0FF479E2Eh
+    mov [themeAccentLo],0FF235216h
+    mov [themeBtnTopHi],0FF6CC349h
     mov [themeFocusARGB],806CC349h
     cmp [themeDark],0
     jne .minecraftDark
-    mov [themeCanvasARGB],0FFFCF5F1h
+    mov [themeCanvasARGB],0FFF5F1EBh
+    mov [themeDotARGB],0FFE8E1D7h
+    mov [themeCrossARGB],0FFDCD3C7h
     mov [palCard],0FFFFFFFFh
-    mov [palHairline],0FFD0C5C0h
-    mov [palDivider],0FFE2D9D5h
-    mov [palField],0FFFCF9F7h
-    mov [palFieldLine],0FF9C938Fh
-    mov [palTrack],0FFEDE5E2h
-    mov [palSecond],0FFEDE5E2h
-    mov [palSecondHi],0FFE0D6D1h
-    mov [palSecondLo],0FFB7ACA6h
-    mov [palInk],0FF262423h
-    mov [palTInk],0232426h
-    mov [palMuted],0FF6B6562h
-    mov [palTMuted],062656Bh
-    mov [palTSecond],04E5156h
+    mov [themeCardTopHi],0FFFFFFFFh
+    mov [palHairline],0FFC8BFB7h
+    mov [palDivider],0FFE2DAD3h
+    mov [palField],0FFFAF7F3h
+    mov [palFieldLine],0FF9E948Ch
+    mov [palTrack],0FFE7DFD8h
+    mov [palSecond],0FFE6DFD8h
+    mov [palSecondHi],0FFDAD1C9h
+    mov [palSecondLo],0FFB5AAA0h
+    mov [palInk],0FF22201Eh
+    mov [palTInk],01E2022h
+    mov [palMuted],0FF6B645Eh
+    mov [palTMuted],05E646Bh
+    mov [palTSecond],04A5054h
     mov [palHover],0
-    mov [themeAccentText],01C642Ah
-    mov [themeAccentSoft],0FFE0F0D9h
+    mov [themeAccentText],01C6E2Bh
+    mov [themeAccentSoft],0FFE0F1D8h
     jmp .colorRefs
 .minecraftDark:
-    mov [themeCanvasARGB],0FF171615h
-    mov [palCard],0FF262423h
-    mov [palHairline],0FF514D4Ah
-    mov [palDivider],0FF3D3938h
-    mov [palField],0FF1E1D1Ch
-    mov [palFieldLine],0FF79716Dh
-    mov [palTrack],0FF171615h
-    mov [palSecond],0FF494543h
-    mov [palSecondHi],0FF595552h
-    mov [palSecondLo],0FF302E2Ch
-    mov [palInk],0FFFCF5F1h
-    mov [palTInk],0F1F5FCh
-    mov [palMuted],0FFABA09Ch
-    mov [palTMuted],09CA0ABh
-    mov [palTSecond],0C0C5D0h
+    mov [themeCanvasARGB],0FF161615h
+    mov [themeDotARGB],0FF21201Eh
+    mov [themeCrossARGB],0FF2C2A28h
+    mov [palCard],0FF242321h
+    mov [themeCardTopHi],0FF33312Eh
+    mov [palHairline],0FF4B4744h
+    mov [palDivider],0FF383532h
+    mov [palField],0FF1B1A19h
+    mov [palFieldLine],0FF6D6762h
+    mov [palTrack],0FF1A1918h
+    mov [palSecond],0FF3D3A37h
+    mov [palSecondHi],0FF4D4945h
+    mov [palSecondLo],0FF282624h
+    mov [palInk],0FFF8F4EFh
+    mov [palTInk],0EFF4F8h
+    mov [palMuted],0FFA8A098h
+    mov [palTMuted],098A0A8h
+    mov [palTSecond],0C2C8CEh
     mov [palHover],0FFFFFFh
-    mov [themeAccentText],062D586h
-    mov [themeAccentSoft],0FF2B4227h
+    mov [themeAccentText],055E07Bh
+    mov [themeAccentSoft],0FF274224h
+    jmp .colorRefs
+.createTheme:
+    ; Create mod theme: burnished brass, dark spruce workshop & andesite alloy.
+    mov [themeHeroARGB],0FF2E2219h
+    mov [themeBlueprintEnd],0FF4C3522h
+    mov [themeHeroLabelCR],09ED3F2h
+    mov [themeHeroSubCR],0CBE0EBh
+    mov [themeSidebarARGB],0FF231C16h
+    mov [themeSidelineARGB],0FF4B3D2Fh
+    mov [sideSelectBg],0FF372C22h
+    mov [sideInkCR],0F2F7FCh
+    mov [sideMutedCR],0A6B8C8h
+    mov [sideIconARGB],0FFD4C1A9h
+    mov [sideSelectedIcon],0FFE8B14Bh
+    mov [themeAccentARGB],0FFB06F18h
+    mov [themeAccentHi],0FFC98222h
+    mov [themeAccentLo],0FF7D4C0Dh
+    mov [themeBtnTopHi],0FFF0C469h
+    mov [themeFocusARGB],80E8B14Bh
+    cmp [themeDark],0
+    jne .createDark
+    mov [themeCanvasARGB],0FFF4EFE5h
+    mov [themeDotARGB],0FFE6DEC9h
+    mov [themeCrossARGB],0FFC9B694h
+    mov [palCard],0FFFDFAF4h
+    mov [themeCardTopHi],0FFFFFFFFh
+    mov [palHairline],0FFD5C8B2h
+    mov [palDivider],0FFE7DEC9h
+    mov [palField],0FFFFFCF7h
+    mov [palFieldLine],0FFB5A48Bh
+    mov [palTrack],0FFE9E0D0h
+    mov [palSecond],0FFE7DEC9h
+    mov [palSecondHi],0FFDCD0B8h
+    mov [palSecondLo],0FFBBA98Bh
+    mov [palInk],0FF2B231Bh
+    mov [palTInk],01B232Bh
+    mov [palMuted],0FF746657h
+    mov [palTMuted],0576674h
+    mov [palTSecond],046525Eh
+    mov [palHover],0
+    mov [themeAccentText],014619Eh
+    mov [themeAccentSoft],0FFF6E8CEh
+    jmp .colorRefs
+.createDark:
+    mov [themeCanvasARGB],0FF191613h
+    mov [themeDotARGB],0FF25201Bh
+    mov [themeCrossARGB],0FF6B5335h
+    mov [palCard],0FF24201Bh
+    mov [themeCardTopHi],0FF383028h
+    mov [palHairline],0FF4E4337h
+    mov [palDivider],0FF393129h
+    mov [palField],0FF1D1916h
+    mov [palFieldLine],0FF705E4Ah
+    mov [palTrack],0FF1C1814h
+    mov [palSecond],0FF3A332Bh
+    mov [palSecondHi],0FF4B4237h
+    mov [palSecondLo],0FF28231Dh
+    mov [palInk],0FFF7F0E6h
+    mov [palTInk],0E6F0F7h
+    mov [palMuted],0FFAC9D8Ch
+    mov [palTMuted],08C9DACh
+    mov [palTSecond],0B5C4D2h
+    mov [palHover],0FFFFFFh
+    mov [themeAccentText],052B8F0h
+    mov [themeAccentSoft],0FF3E301Ch
+    jmp .colorRefs
+.twilightTheme:
+    ; Twilight Forest theme: eternal twilight dusk, glowing portal & firefly canopy.
+    mov [themeHeroARGB],0FF1A1F3Dh
+    mov [themeBlueprintEnd],0FF1A403Eh
+    mov [themeHeroLabelCR],0D5F2B8h
+    mov [themeHeroSubCR],0E8DCD0h
+    mov [themeSidebarARGB],0FF111B21h
+    mov [themeSidelineARGB],0FF253C45h
+    mov [sideSelectBg],0FF1D333Bh
+    mov [sideInkCR],0F6FAF2h
+    mov [sideMutedCR],0BEB49Ch
+    mov [sideIconARGB],0FFA9C5CCh
+    mov [sideSelectedIcon],0FF5CE8B5h
+    mov [themeAccentARGB],0FF1A786Bh
+    mov [themeAccentHi],0FF229484h
+    mov [themeAccentLo],0FF12594Fh
+    mov [themeBtnTopHi],0FF5CE8B5h
+    mov [themeFocusARGB],805CE8B5h
+    cmp [themeDark],0
+    jne .twilightDark
+    mov [themeCanvasARGB],0FFEEF5F3h
+    mov [themeDotARGB],0FFD4E8E0h
+    mov [themeCrossARGB],0FF9FD4C4h
+    mov [palCard],0FFFFFFFFh
+    mov [themeCardTopHi],0FFFFFFFFh
+    mov [palHairline],0FFCEE0DAh
+    mov [palDivider],0FFDFECE7h
+    mov [palField],0FFF8FCFAh
+    mov [palFieldLine],0FF9FC2B8h
+    mov [palTrack],0FFDFECE7h
+    mov [palSecond],0FFDFECE8h
+    mov [palSecondHi],0FFCEE2DCh
+    mov [palSecondLo],0FFB3CFC7h
+    mov [palInk],0FF172624h
+    mov [palTInk],0242617h
+    mov [palMuted],0FF5A736Eh
+    mov [palTMuted],06E735Ah
+    mov [palTSecond],0595C44h
+    mov [palHover],0
+    mov [themeAccentText],0616E16h
+    mov [themeAccentSoft],0FFD7F2EAh
+    jmp .colorRefs
+.twilightDark:
+    mov [themeCanvasARGB],0FF0F161Ch
+    mov [themeDotARGB],0FF1E363Ah
+    mov [themeCrossARGB],0FF396966h
+    mov [palCard],0FF18222Bh
+    mov [themeCardTopHi],0FF253540h
+    mov [palHairline],0FF2D434Dh
+    mov [palDivider],0FF22333Ch
+    mov [palField],0FF121A22h
+    mov [palFieldLine],0FF3D5E69h
+    mov [palTrack],0FF121B22h
+    mov [palSecond],0FF243640h
+    mov [palSecondHi],0FF2F4754h
+    mov [palSecondLo],0FF1A2830h
+    mov [palInk],0FFEBF7F4h
+    mov [palTInk],0F4F7EBh
+    mov [palMuted],0FF8AA8A4h
+    mov [palTMuted],0A4A88Ah
+    mov [palTSecond],0C6C8B0h
+    mov [palHover],0FFFFFFh
+    mov [themeAccentText],0B5E85Ch
+    mov [themeAccentSoft],0FF1B3A39h
+    jmp .colorRefs
+.mekanismTheme:
+    ; Mekanism mod theme: carbon-steel osmium chassis, energy cube cyan & reactor core.
+    mov [themeHeroARGB],0FF0F1924h
+    mov [themeBlueprintEnd],0FF133344h
+    mov [themeHeroLabelCR],0F2E07Ah
+    mov [themeHeroSubCR],0E6D8C8h
+    mov [themeSidebarARGB],0FF12171Dh
+    mov [themeSidelineARGB],0FF293845h
+    mov [sideSelectBg],0FF1B2B36h
+    mov [sideInkCR],0FCF8F0h
+    mov [sideMutedCR],0B8A692h
+    mov [sideIconARGB],0FFA2BACBh
+    mov [sideSelectedIcon],0FF2BE0F2h
+    mov [themeAccentARGB],0FF0A7D94h
+    mov [themeAccentHi],0FF0F9AB5h
+    mov [themeAccentLo],0FF065C6Eh
+    mov [themeBtnTopHi],0FF58EEFFh
+    mov [themeFocusARGB],802BE0F2h
+    cmp [themeDark],0
+    jne .mekanismDark
+    mov [themeCanvasARGB],0FFEEF3F7h
+    mov [themeDotARGB],0FFD9E4ECh
+    mov [themeCrossARGB],0FFA2C4D4h
+    mov [palCard],0FFFFFFFFh
+    mov [themeCardTopHi],0FFFFFFFFh
+    mov [palHairline],0FFCBD8E2h
+    mov [palDivider],0FFDFE8EFh
+    mov [palField],0FFF8FBFDh
+    mov [palFieldLine],0FF97B2C4h
+    mov [palTrack],0FFDEE7EEh
+    mov [palSecond],0FFDFE8EFh
+    mov [palSecondHi],0FFCFDCE6h
+    mov [palSecondLo],0FFB2C5D4h
+    mov [palInk],0FF17212Bh
+    mov [palTInk],02B2117h
+    mov [palMuted],0FF5D7080h
+    mov [palTMuted],080705Dh
+    mov [palTSecond],0635547h
+    mov [palHover],0
+    mov [themeAccentText],08C7308h
+    mov [themeAccentSoft],0FFD8F0F6h
+    jmp .colorRefs
+.mekanismDark:
+    mov [themeCanvasARGB],0FF10151Bh
+    mov [themeDotARGB],0FF1A2530h
+    mov [themeCrossARGB],0FF285566h
+    mov [palCard],0FF182029h
+    mov [themeCardTopHi],0FF253240h
+    mov [palHairline],0FF2B3C4Ch
+    mov [palDivider],0FF212E3Bh
+    mov [palField],0FF121820h
+    mov [palFieldLine],0FF39566Bh
+    mov [palTrack],0FF121820h
+    mov [palSecond],0FF23313Fh
+    mov [palSecondHi],0FF2E4152h
+    mov [palSecondLo],0FF19242Eh
+    mov [palInk],0FFEBF4FAh
+    mov [palTInk],0FAF4EBh
+    mov [palMuted],0FF8AA2B5h
+    mov [palTMuted],0B5A28Ah
+    mov [palTSecond],0D4C4B4h
+    mov [palHover],0FFFFFFh
+    mov [themeAccentText],0F2E02Bh
+    mov [themeAccentSoft],0FF163742h
+    jmp .colorRefs
+.ae2Theme:
+    ; Applied Energistics 2 theme: Fluix crystal violet, Certus quartz & ME controller skystone.
+    mov [themeHeroARGB],0FF1F163Dh
+    mov [themeBlueprintEnd],0FF163147h
+    mov [themeHeroLabelCR],0FFCEB8h
+    mov [themeHeroSubCR],0F0DCE2h
+    mov [themeSidebarARGB],0FF161322h
+    mov [themeSidelineARGB],0FF342C4Fh
+    mov [sideSelectBg],0FF282042h
+    mov [sideInkCR],0FCF4F8h
+    mov [sideMutedCR],0C4A6AEh
+    mov [sideIconARGB],0FFB8AED4h
+    mov [sideSelectedIcon],0FFA97DFFh
+    mov [themeAccentARGB],0FF6B42C2h
+    mov [themeAccentHi],0FF8156DBh
+    mov [themeAccentLo],0FF512F99h
+    mov [themeBtnTopHi],0FFC2A3FFh
+    mov [themeFocusARGB],80A97DFFh
+    cmp [themeDark],0
+    jne .ae2Dark
+    mov [themeCanvasARGB],0FFF3F1F9h
+    mov [themeDotARGB],0FFE4DEF2h
+    mov [themeCrossARGB],0FFC0B2E0h
+    mov [palCard],0FFFFFFFFh
+    mov [themeCardTopHi],0FFFFFFFFh
+    mov [palHairline],0FFD9D2EAh
+    mov [palDivider],0FFE9E4F4h
+    mov [palField],0FFFAF9FDh
+    mov [palFieldLine],0FFB0A2D1h
+    mov [palTrack],0FFE8E3F4h
+    mov [palSecond],0FFE8E3F4h
+    mov [palSecondHi],0FFDCD4EEh
+    mov [palSecondLo],0FFC2B5DFh
+    mov [palInk],0FF1F1A2Bh
+    mov [palTInk],02B1A1Fh
+    mov [palMuted],0FF6B6280h
+    mov [palTMuted],080626Bh
+    mov [palTSecond],0634F55h
+    mov [palHover],0
+    mov [themeAccentText],0B83A61h
+    mov [themeAccentSoft],0FFEAE2FAh
+    jmp .colorRefs
+.ae2Dark:
+    mov [themeCanvasARGB],0FF12101Bh
+    mov [themeDotARGB],0FF211C33h
+    mov [themeCrossARGB],0FF4A3D73h
+    mov [palCard],0FF1C1829h
+    mov [themeCardTopHi],0FF2D2642h
+    mov [palHairline],0FF393054h
+    mov [palDivider],0FF2B2440h
+    mov [palField],0FF151220h
+    mov [palFieldLine],0FF524478h
+    mov [palTrack],0FF14111Eh
+    mov [palSecond],0FF2A2440h
+    mov [palSecondHi],0FF383054h
+    mov [palSecondLo],0FF1F1A30h
+    mov [palInk],0FFF4F1FCh
+    mov [palTInk],0FCF1F4h
+    mov [palMuted],0FF9C91B8h
+    mov [palTMuted],0B8919Ch
+    mov [palTSecond],0D4BFC6h
+    mov [palHover],0FFFFFFh
+    mov [themeAccentText],0FF8AB5h
+    mov [themeAccentSoft],0FF2C224Ah
 .colorRefs:
     stdcall ThemeCR,[palField]
     mov [palFieldCR],eax
@@ -868,8 +1165,8 @@ proc ThemeLoad
     mov [themeWindowRGB],0F5F6F8h
 .style:
     invoke GetPrivateProfileIntW,sectionName,themeKeyStyle,STYLE_BLUEPRINT,iniPath
-    cmp eax,STYLE_MINECRAFT
-    je @f
+    cmp eax,STYLE_COUNT
+    jb @f
     mov eax,STYLE_BLUEPRINT
 @@:
     mov [themeStyle],eax
@@ -901,6 +1198,7 @@ proc ThemeSave uses ebx
     jnz .valid
     ret
 .valid:
+    stdcall EnsureSettingsIni
     mov ebx,1
     cinvoke wsprintfW,themeHex,themeHexFormat,[themeRGB]
     invoke WritePrivateProfileStringW,sectionName,themeKeyColor,themeHex,iniPath
@@ -1026,13 +1324,80 @@ proc PersonalizationCommand,wparam
     ret
 endp
 
+; 3x2 overall theme selector grid (6 themes: Blueprint, Minecraft, Create, Twilight, Mekanism, AE2).
+TGRID_X  = 276
+TGRID_Y  = 170
+TGRID_W  = 112
+TGRID_H  = 44
+TGRID_DX = 124
+TGRID_DY = 52
+
 ; Blueprint palette shortcuts below the overall theme selector.
 SCHEME_X = 276
-SCHEME_Y = 278
+SCHEME_Y = 310
 SCHEME_W = 112
-SCHEME_H = 48
+SCHEME_H = 40
 SCHEME_DX = 124
-SCHEME_DY = 60
+SCHEME_DY = 48
+
+proc ThemeGridPos,index
+    ; eax = x, edx = y
+    mov eax,[index]
+    xor edx,edx
+    mov ecx,3
+    div ecx
+    imul edx,TGRID_DX
+    add edx,TGRID_X
+    imul eax,TGRID_DY
+    add eax,TGRID_Y
+    xchg eax,edx
+    ret
+endp
+
+proc PaintThemeTile uses ebx esi edi,index
+    stdcall ThemeGridPos,[index]
+    mov ebx,eax
+    mov edi,edx
+    stdcall HotAdd,ebx,edi,TGRID_W,TGRID_H
+    push eax
+    mov esi,[index]
+    mov eax,[themeGridStyles+esi*4]
+    cmp eax,[themeStyle]
+    jne .bgPlain
+    stdcall FillRR,ebx,edi,TGRID_W,TGRID_H,8,[themeAccentSoft]
+    jmp .swatches
+.bgPlain:
+    pop eax
+    push eax
+    stdcall HoverLevel,eax
+    stdcall Mix,A_FIELD,A_SECOND,eax
+    stdcall FillRR,ebx,edi,TGRID_W,TGRID_H,8,eax
+.swatches:
+    pop eax
+    ; Split dual-tone swatch pill on the left of each theme tile (hero tone + signature accent).
+    lea ecx,[ebx+7]
+    lea edx,[edi+8]
+    stdcall FillRR,ecx,edx,5,14,2,dword [themeGridHero+esi*4]
+    lea ecx,[ebx+7]
+    lea edx,[edi+22]
+    stdcall FillRR,ecx,edx,5,14,2,dword [themeGridAccent+esi*4]
+    lea ecx,[ebx+19]
+    mov eax,[fSmall]
+    mov edx,[themeGridStyles+esi*4]
+    cmp edx,[themeStyle]
+    jne @f
+    mov eax,[fBodyStrong]
+@@:
+    stdcall Text,0,dword [themeGridNames+esi*4],ecx,edi,89,TGRID_H,eax,T_INK
+    mov edx,[themeGridStyles+esi*4]
+    cmp edx,[themeStyle]
+    jne .plainBorder
+    stdcall StrokeRR,ebx,edi,TGRID_W,TGRID_H,8,[themeAccentARGB],20
+    ret
+.plainBorder:
+    stdcall StrokeRR,ebx,edi,TGRID_W,TGRID_H,8,A_HAIRLINE,10
+    ret
+endp
 
 ; Returns 1 when the current theme equals scheme [index].
 proc ThemeSchemeActive,index
@@ -1080,8 +1445,8 @@ proc PaintSchemeTile uses ebx esi edi,index
     mov eax,[schemeAccent+esi*4]
     or eax,0FF000000h
     lea ecx,[ebx+8]
-    lea edx,[edi+10]
-    stdcall FillRR,ecx,edx,5,28,2,eax
+    lea edx,[edi+8]
+    stdcall FillRR,ecx,edx,5,24,2,eax
     lea ecx,[ebx+20]
     stdcall Text,0,dword [schemeNames+esi*4],ecx,edi,88,SCHEME_H,[fSmall],T_INK
     stdcall ThemeSchemeActive,esi
@@ -1094,26 +1459,30 @@ proc PaintSchemeTile uses ebx esi edi,index
     ret
 endp
 
-; A miniature client shares the live surfaces and the home illustration.
+; A miniature client shares the live surfaces, hero gradient, and active theme artwork.
 proc PaintWorldPreview,dc
     stdcall Text,[dc],sThemePreview,700,141,355,26,[fMedium],T_INK
-    stdcall FillRR,700,184,360,200,0,A_CANVAS
+    stdcall FillRR,700,184,360,200,4,A_CANVAS
     stdcall FillRR,700,184,69,200,0,[themeSidebarARGB]
     stdcall DrawLogo,719,200,30,0FFFCF5F1h,0,360
-    stdcall FillRR,709,244,50,14,0,0FF3D3938h
-    stdcall FillRR,709,244,3,14,0,0FF86D562h
-    stdcall FillRR,719,269,32,3,0,0FF6B6562h
-    stdcall FillRR,719,283,23,3,0,0FF6B6562h
-    stdcall FillRR,782,199,265,95,0,[themeHeroARGB]
-    stdcall DrawWorldScene,1047,294,3,255
+    stdcall FillRR,709,244,50,14,2,[sideSelectBg]
+    stdcall FillRR,709,244,3,14,0,[sideSelectedIcon]
+    stdcall FillRR,719,269,32,3,0,[sideIconARGB]
+    stdcall FillRR,719,283,23,3,0,[sideIconARGB]
+    stdcall FillRRGrad,782,199,265,95,6,[themeHeroARGB],[themeBlueprintEnd]
+    stdcall ClipRR,782,199,265,95,6
+    stdcall DrawThemeScene,1047,294,3,255
+    stdcall GfxUnclip
+    stdcall StrokeRR,782,199,265,95,6,28FFFFFFh,10
     stdcall Text,[dc],sBrand,794,210,120,26,[fBrand],T_WHITE
-    stdcall FillRR,782,304,265,63,0,A_CARD
-    stdcall StrokeRR,782,304,265,63,0,A_HAIRLINE,10
+    stdcall FillRR,782,304,265,63,6,A_CARD
+    stdcall StrokeRR,782,304,265,63,6,A_HAIRLINE,10
     stdcall Text,[dc],sHeroTag,791,312,140,44,[fSmall],T_INK
-    stdcall FillRR,938,318,99,34,0,[themeAccentLo]
-    stdcall FillRR,938,318,99,31,0,[themeAccentARGB]
+    stdcall FillRR,938,318,99,34,4,[themeAccentLo]
+    stdcall FillRR,938,318,99,31,4,[themeAccentARGB]
+    stdcall FillRR,940,319,95,1,0,[themeBtnTopHi]
     stdcall TextC,[dc],sLaunch,938,318,99,31,[fSmall],T_WHITE
-    stdcall StrokeRR,700,184,360,200,0,A_HAIRLINE,10
+    stdcall StrokeRR,700,184,360,200,4,A_HAIRLINE,10
     ret
 endp
 
@@ -1161,24 +1530,36 @@ proc PaintPersonalization uses ebx esi,dc
     stdcall PageHeader,themeEyebrow,sPersonalHeading,7
     stdcall Card,252,124,404,300,18
     stdcall Card,672,124,416,300,18
-    stdcall Text,[dc],sThemeOverall,280,140,360,26,[fMedium],T_INK
-    mov eax,[themeStyle]
-    xor eax,1                              ; Blueprint first, preserved INI values
-    stdcall Segmented,276,182,368,44,2,9,themeStyleNames,eax,[fBodyStrong]
+    stdcall Text,[dc],sThemeOverall,280,136,360,26,[fMedium],T_INK
+    xor esi,esi
+.themeTile:
+    stdcall PaintThemeTile,esi
+    inc esi
+    cmp esi,STYLE_COUNT
+    jb .themeTile
     cmp [themeStyle],STYLE_BLUEPRINT
     je .classic
-    stdcall Text,[dc],sThemeColors,280,249,360,24,[fMedium],T_INK
-    stdcall FillRR,280,292,110,32,0,[themeAccentARGB]
-    stdcall FillRR,402,292,110,32,0,[themeSidebarARGB]
-    stdcall FillRR,524,292,110,32,0,A_CARD
-    stdcall StrokeRR,524,292,110,32,0,A_HAIRLINE,10
-    stdcall Text,[dc],sPersonalColor,280,332,116,28,[fSmall],T_SECOND
-    stdcall Text,[dc],sThemeNav,402,332,116,28,[fSmall],T_SECOND
-    stdcall Text,[dc],sThemeSurface,524,332,116,28,[fSmall],T_SECOND
+    stdcall LineA,276,280,636,280,A_DIVIDER,10
+    mov eax,[themeStyle]
+    cmp eax,STYLE_COUNT
+    jae .skipDesc
+    mov eax,[themeStyleDescs+eax*4]
+    test eax,eax
+    jz .skipDesc
+    stdcall Text,[dc],eax,280,288,356,24,[fSmall],T_SECOND
+.skipDesc:
+    stdcall Text,[dc],sThemeColors,280,318,356,24,[fBodyStrong],T_INK
+    stdcall FillRR,280,348,110,30,4,[themeAccentARGB]
+    stdcall FillRR,402,348,110,30,4,[themeSidebarARGB]
+    stdcall FillRR,524,348,110,30,4,A_CARD
+    stdcall StrokeRR,524,348,110,30,4,A_HAIRLINE,10
+    stdcall Text,[dc],sPersonalColor,280,384,116,24,[fSmall],T_SECOND
+    stdcall Text,[dc],sThemeNav,402,384,116,24,[fSmall],T_SECOND
+    stdcall Text,[dc],sThemeSurface,524,384,116,24,[fSmall],T_SECOND
     stdcall PaintWorldPreview,[dc]
     jmp .preferences
 .classic:
-    stdcall Text,[dc],sPersonalScheme,280,242,360,26,[fMedium],T_INK
+    stdcall Text,[dc],sPersonalScheme,280,282,360,24,[fBodyStrong],T_INK
     xor esi,esi
 .tile:
     stdcall PaintSchemeTile,esi
@@ -1252,18 +1633,23 @@ proc ClickPersonalization uses ebx esi,x,y
     end if
     ret
 .edit:
-    cmp [y],182
-    jb .palette
-    cmp [y],226
+    ; 3x2 Overall Theme Selector Grid clicks
+    cmp [x],656
     jae .palette
-    mov eax,[x]
-    sub eax,279
-    jb .palette
-    cmp eax,362
-    jae .palette
-    cmp eax,181
-    setb al
-    movzx eax,al
+    xor esi,esi
+.themeHit:
+    stdcall ThemeGridPos,esi
+    cmp [x],eax
+    jb .nextThemeHit
+    add eax,TGRID_W
+    cmp [x],eax
+    ja .nextThemeHit
+    cmp [y],edx
+    jb .nextThemeHit
+    add edx,TGRID_H
+    cmp [y],edx
+    ja .nextThemeHit
+    mov eax,[themeGridStyles+esi*4]
     cmp eax,[themeStyle]
     je .done
     mov [themeStyle],eax
@@ -1271,6 +1657,10 @@ proc ClickPersonalization uses ebx esi,x,y
     stdcall RefreshPersonalizationColor
     stdcall ShowCustomColorInputs
     jmp .done
+.nextThemeHit:
+    inc esi
+    cmp esi,STYLE_COUNT
+    jb .themeHit
 .palette:
     cmp [themeStyle],STYLE_BLUEPRINT
     jne .actions
@@ -1356,6 +1746,7 @@ proc ClickPersonalization uses ebx esi,x,y
     mov [themeMode],eax
     stdcall ThemeApply
     ; the mode is saved at once; it needs no Apply
+    stdcall EnsureSettingsIni
     cinvoke wsprintfW,themeHex,themeDecimalFormat,[themeMode]
     invoke WritePrivateProfileStringW,sectionName,themeKeyMode,themeHex,iniPath
     jmp .done
@@ -1416,6 +1807,8 @@ proc ClickPersonalization uses ebx esi,x,y
     stdcall ThemeSave
     test eax,eax
     jz .saveFailed
+    cmp [busy],0
+    jne .redraw
     invoke lstrcpyW,statusText,sPersonalSaved
     jmp .redraw
 .saveFailed:

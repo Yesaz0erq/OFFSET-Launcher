@@ -55,6 +55,10 @@ proc DetailOpen uses ebx,record,provider,isPack
  invoke SetWindowTextW,[hDetailBody],sDetailLoading
  stdcall SyncPage
  stdcall StartWorker,DetailWorker
+ cmp [busy],0
+ jne .done
+ mov [detailActive],0
+ stdcall SyncPage
 .done:
  ret
 endp
@@ -89,6 +93,8 @@ proc PaintProjectDetail,dc
  mov eax,sDetailBack
  cmp [busy],0
  je @f
+ cmp [workerCallback],DetailWorker
+ jne @f
  mov eax,sModCancel
 @@:
  stdcall Button,[dc],eax,916,124,172,42,0
@@ -144,7 +150,10 @@ proc ClickProjectDetail,x,y
  cmp [x],1088
  ja .done
  cmp [busy],0
- jne .cancel
+ je .closeDetail
+ cmp [workerCallback],DetailWorker
+ je .cancel
+.closeDetail:
  mov [detailActive],0
  stdcall SyncPage
  jmp .done
@@ -153,8 +162,6 @@ proc ClickProjectDetail,x,y
  mov [engineCancel],1
  jmp .done
 .lower:
- cmp [busy],0
- jne .done
  cmp [y],620
  jb .done
  cmp [y],660

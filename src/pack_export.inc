@@ -1,5 +1,5 @@
 ; Original game-content export. Source profiles/settings are only read.
-PE_MAX = PK_ZMAX-3
+PE_MAX = 16381
 PE_NAME = 0
 PE_PATH = 512
 PE_BYTES = 4608
@@ -383,7 +383,7 @@ proc PeLoadProfile uses ebx esi edi
  mov eax,[peLoaderKind]
  dec eax
  mov edi,[pePrefixes+eax*4]
- stdcall CfPrefix,peTextA,edi
+ stdcall VsPrefix,peTextA,edi
  test eax,eax
  jz .next
  invoke lstrlenA,edi
@@ -406,7 +406,7 @@ proc PeLoadProfile uses ebx esi edi
  mov esi,peText2A
  cmp [peLoaderKind],2
  jne .validate
- stdcall CfPrefix,esi,peBaseA
+ stdcall VsPrefix,esi,peBaseA
  test eax,eax
  jz .validate
  invoke lstrlenA,peBaseA

@@ -26,6 +26,22 @@ start:
     je .install
     cmp eax,9
     je .manualFile
+    cmp eax,'A'-'0'
+    je .urlCheck
+    cmp eax,'B'-'0'
+    je .cnSearchCheck
+    cmp eax,'C'-'0'
+    je .mcUpgradeCheck
+    cmp eax,'D'-'0'
+    je .mcRestoreCheck
+    cmp eax,'E'-'0'
+    je .modReplaceCheck
+    cmp eax,'F'-'0'
+    je .themeVersionCheck
+    cmp eax,'G'-'0'
+    je .extraModsSkipCheck
+    cmp eax,'H'-'0'
+    je .blockedCollectCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -56,6 +72,382 @@ start:
 .manualName du 'mods/manual.jar',0
 .manualPath du '\mods\manual.jar',0
 .manualHash db '96845139bb7425846cbe416076367f464cb8c1ff',0
+.urlCheck:
+    ; Verify ModTrustedUrl (provider 0=Modrinth, 1=CurseForge) and NetEncodeUrl.
+    stdcall ModTrustedUrl,.uMrRaw,0
+    test eax,eax
+    jz .failure
+    stdcall ModTrustedUrl,.uCfSpace,1
+    test eax,eax
+    jz .failure
+    stdcall ModTrustedUrl,.uMcim,1
+    test eax,eax
+    jz .failure
+    stdcall ModTrustedUrl,.uEvil,1
+    test eax,eax
+    jnz .failure
+    stdcall ModTrustedUrl,.uHttp,0
+    test eax,eax
+    jnz .failure
+    stdcall NetEncodeUrl,.uRawA,pePathW,2048
+    test eax,eax
+    jz .failure
+    invoke lstrcmpiA,pePathW,.uEncA
+    test eax,eax
+    jnz .failure
+    jmp .success
+.uMrRaw db 'https://cdn-raw.modrinth.com/data/abc/versions/1/My Mod.jar',0
+.uCfSpace db 'https://mediafilez.forgecdn.net/files/1/2/My Mod [1.20.1].jar',0
+.uMcim db 'https://mod.mcimirror.top/curseforge/v1/mods/1',0
+.uEvil db 'https://evil.example.com/mod.jar',0
+.uHttp db 'http://cdn.modrinth.com/mod.jar',0
+.uRawA db 'https://mediafilez.forgecdn.net/files/1/My Mod [1].jar',0
+.uEncA db 'https://mediafilez.forgecdn.net/files/1/My%20Mod%20%5B1%5D.jar',0
+.cnSearchCheck:
+    ; 1. Exact single-char Chinese: 钠 -> Sodium + ID AANobbMI
+    stdcall CnResolve,.cnNa
+    invoke lstrcmpiA,eax,.cnExpectSodium
+    test eax,eax
+    jnz .failure
+    cmp [cnMatchedId],0
+    je .failure
+    invoke lstrcmpA,[cnMatchedId],.cnExpectSodiumId
+    test eax,eax
+    jnz .failure
+    ; 2. Traditional Chinese: 機械動力 -> Create
+    stdcall CnResolve,.cnCreateTrad
+    invoke lstrcmpiA,eax,.cnExpectCreate
+    test eax,eax
+    jnz .failure
+    ; 3. Multi-word space-separated: 史诗 战斗 -> Epic Fight
+    stdcall CnResolve,.cnMultiWord
+    invoke lstrcmpiA,eax,.cnExpectEpic
+    test eax,eax
+    jnz .failure
+    ; 4. Pinyin initials & full Pinyin: jxdl -> Create, musesenlin -> Twilight Forest, jijiayouhua -> Fabulously Optimized
+    stdcall CnResolve,.cnPinyin1
+    invoke lstrcmpiA,eax,.cnExpectCreate
+    test eax,eax
+    jnz .failure
+    stdcall CnResolve,.cnPinyin2
+    invoke lstrcmpiA,eax,.cnExpectTwilight
+    test eax,eax
+    jnz .failure
+    stdcall CnResolve,.cnPinyin3
+    invoke lstrcmpiA,eax,.cnExpectFO
+    test eax,eax
+    jnz .failure
+    ; 5. Fuzzy subsequence with omitted char: 铁氧磁芯 -> FerriteCore, 旅途图 -> JourneyMap
+    stdcall CnResolve,.cnFuzzy1
+    invoke lstrcmpiA,eax,.cnExpectFerrite
+    test eax,eax
+    jnz .failure
+    stdcall CnResolve,.cnFuzzy2
+    invoke lstrcmpiA,eax,.cnExpectJourney
+    test eax,eax
+    jnz .failure
+    ; 6. Direct Modrinth URL paste
+    stdcall CnExtractModrinthSlug,.cnUrl1,pePathW,128
+    test eax,eax
+    jz .failure
+    invoke lstrcmpA,pePathW,.cnSlug1
+    test eax,eax
+    jnz .failure
+    stdcall CnExtractModrinthSlug,.cnUrl2,pePathW,128
+    test eax,eax
+    jz .failure
+    invoke lstrcmpA,pePathW,.cnSlug2
+    test eax,eax
+    jnz .failure
+    stdcall CnExtractModrinthSlug,.cnNotUrl,pePathW,128
+    test eax,eax
+    jnz .failure
+    ; 7. CnBoostResults promotes exact matched ID to index 0
+    mov [cnMatched],1
+    mov [cnMatchedId],.cnExpectSodiumId
+    invoke lstrcpyA,modProjects,.cnOtherId
+    invoke lstrcpyA,modProjects+MP_SIZE,.cnExpectSodiumId
+    stdcall CnBoostResults,modProjects,2
+    invoke lstrcmpA,modProjects,.cnExpectSodiumId
+    test eax,eax
+    jnz .failure
+    jmp .success
+.cnNa db 0E9h,092h,0A0h,0 ; 钠
+.cnCreateTrad db 0E6h,0A9h,09Fh,0E6h,0A2h,0B0h,0E5h,08Bh,095h,0E5h,08Ah,09Bh,0 ; 機械動力
+.cnMultiWord db 0E5h,08Fh,0B2h,0E8h,0AFh,097h,' ',0E6h,088h,098h,0E6h,096h,097h,0 ; 史诗 战斗
+.cnPinyin1 db 'jxdl',0
+.cnPinyin2 db 'musesenlin',0
+.cnPinyin3 db 'jijiayouhua',0
+.cnFuzzy1 db 0E9h,093h,081h,0E6h,0B0h,0A7h,0E7h,0A3h,081h,0E8h,08Ah,0AFh,0 ; 铁氧磁芯
+.cnFuzzy2 db 0E6h,097h,085h,0E9h,080h,094h,0E5h,09Bh,0BEh,0 ; 旅途图
+.cnExpectSodium db 'Sodium',0
+.cnExpectSodiumId db 'AANobbMI',0
+.cnOtherId db 'gvQqBUqZ',0
+.cnExpectCreate db 'Create',0
+.cnExpectEpic db 'Epic Fight',0
+.cnExpectTwilight db 'Twilight Forest',0
+.cnExpectFO db 'Fabulously Optimized',0
+.cnExpectFerrite db 'FerriteCore',0
+.cnExpectJourney db 'JourneyMap',0
+.cnUrl1 db 'https://modrinth.com/mod/sodium?foo=bar',0
+.cnSlug1 db 'sodium',0
+.cnUrl2 db 'modrinth.com/modpack/fabulously-optimized#readme',0
+.cnSlug2 db 'fabulously-optimized',0
+.cnNotUrl db 'sodium mod',0
+.mcUpgradeCheck:
+    ; Upgrade MyInstance from MC 1.20.1 -> MC 1.21.1 (Vanilla, offline base fixtures).
+    stdcall LoaderChangeApplyEx,peRootW,.mcInstId,.mcTarget1211,0,.mcEmptyA
+    jmp .result
+.mcRestoreCheck:
+    stdcall LoaderChangeRestore,peRootW,.mcInstId
+    jmp .result
+.mcInstId db 'MyInstance',0
+.mcTarget1211 db '1.21.1',0
+.mcEmptyA db 0
+.modReplaceCheck:
+    ; Replace disabled local mod 0 with pre-cached valid ZIP file in .offset-mod-cache
+    stdcall ModsSetDataRoot,peRootW
+    stdcall ModsScan
+    cmp eax,1
+    jne .failure
+    stdcall Sha1File,peDestW,modFiles+MF_SHA1
+    test eax,eax
+    jz .failure
+    stdcall ModReplaceLocalFile,0,.modNewName,.modNewUrl,modFiles+MF_SHA1
+    jmp .result
+.modNewName db 'upgraded-mod.jar',0
+.modNewUrl db 'https://cdn.modrinth.com/data/test/versions/2/upgraded-mod.jar',0
+.themeVersionCheck:
+    ; Verify launcher version 1.1.0 and all 6 themes (Light+Dark ThemeApply + INI roundtrip).
+    invoke lstrcmpA,eLauncherVersion,.ver110A
+    test eax,eax
+    jnz .failure
+    invoke lstrcpyW,iniPath,peDestW
+    ; Test ThemeApply for styles 0..5 in Light (0) and Dark (1) modes, checking distinct accents.
+    mov [themeMode],0
+    mov [themeStyle],STYLE_MINECRAFT
+    stdcall ThemeApply
+    cmp [themeAccentARGB],0FF3B8526h
+    jne .failure
+    mov [themeStyle],STYLE_CREATE
+    stdcall ThemeApply
+    cmp [themeAccentARGB],0FFB06F18h
+    jne .failure
+    cmp [sideSelectedIcon],0FFE8B14Bh
+    jne .failure
+    mov [themeStyle],STYLE_TWILIGHT
+    stdcall ThemeApply
+    cmp [themeAccentARGB],0FF1A786Bh
+    jne .failure
+    cmp [sideSelectedIcon],0FF5CE8B5h
+    jne .failure
+    mov [themeStyle],STYLE_MEKANISM
+    stdcall ThemeApply
+    cmp [themeAccentARGB],0FF0A7D94h
+    jne .failure
+    cmp [sideSelectedIcon],0FF2BE0F2h
+    jne .failure
+    mov [themeStyle],STYLE_AE2
+    stdcall ThemeApply
+    cmp [themeAccentARGB],0FF6B42C2h
+    jne .failure
+    cmp [sideSelectedIcon],0FFA97DFFh
+    jne .failure
+    ; Dark mode check across mod themes
+    mov [themeMode],1
+    mov [themeStyle],STYLE_MEKANISM
+    stdcall ThemeApply
+    cmp [themeDark],1
+    jne .failure
+    cmp [themeCanvasARGB],0FF10151Bh
+    jne .failure
+    ; INI Save + Load roundtrip for STYLE_TWILIGHT (3)
+    mov [themeStyle],STYLE_TWILIGHT
+    mov [themeMode],1
+    stdcall ThemeSave
+    test eax,eax
+    jz .failure
+    mov [themeStyle],STYLE_BLUEPRINT
+    mov [themeMode],0
+    stdcall ThemeLoad
+    cmp [themeStyle],STYLE_TWILIGHT
+    jne .failure
+    cmp [themeMode],1
+    jne .failure
+    ; Out-of-range ThemeStyle must fall back to STYLE_BLUEPRINT (1)
+    invoke WritePrivateProfileStringW,sectionName,themeKeyStyle,.badStyleW,iniPath
+    stdcall ThemeLoad
+    cmp [themeStyle],STYLE_BLUEPRINT
+    jne .failure
+    ; LangSet must work even while busy=1 and must preserve active statusText!
+    mov [busy],1
+    mov [workerCallback],EngineLaunch
+    invoke lstrcpyW,statusText,.busyStatusW
+    mov [uiLang],0
+    stdcall LangSet,1
+    cmp [uiLang],1
+    jne .failure
+    invoke lstrcmpiW,statusText,.busyStatusW
+    test eax,eax
+    jnz .failure
+    mov [busy],0
+    jmp .success
+.ver110A db '1.1.0',0
+.badStyleW du '99',0
+.busyStatusW du 'Downloading...',0
+.extraModsSkipCheck:
+    ; Test 1: extra-mods root lookup with SHA-1 match on a browser-renamed file "(1).jar"
+    invoke lstrcpyW,packExtraModsRoot,peRootW
+    invoke lstrcatW,packExtraModsRoot,pkExtraModsSuffix
+    invoke lstrcpyW,pkStage,peRootW
+    invoke lstrcpyW,pkArchive,peDestW
+    invoke lstrcpyW,pkPath,peRootW
+    invoke lstrcatW,pkPath,.sbOutRelW
+    mov edi,pkFiles
+    xor eax,eax
+    mov ecx,PK_FSIZE/4
+    rep stosd
+    invoke lstrcpyA,pkFiles,.sbPathA
+    invoke lstrcpyW,pkFiles+PK_FWNAME,.sbPathW
+    invoke lstrcpyA,pkFiles+PK_FHASH,.sbSha1A
+    stdcall PkUseLocalFile,pkFiles
+    test eax,eax
+    jz .failure
+    ; Test 2: PkOverrideHasFile detects bundled mod inside overrides/mods/
+    stdcall PkReadZip,peDestW
+    test eax,eax
+    jz .failure
+    mov [pkFormat],2
+    mov byte [pkArchivePrefix],0
+    invoke lstrcpyA,pkOverrides,pkDefaultOverrides
+    stdcall PkOverrideHasFile,.ovrYesA
+    test eax,eax
+    jz .failure
+    stdcall PkOverrideHasFile,.ovrNoA
+    test eax,eax
+    jnz .failure
+    ; Test 3: pkSkipMissing=1 skips blocked CF mod (925229/4928200) & writes missing-mods.txt
+    mov [pkFormat],2
+    mov [pkFileCount],1
+    mov [pkSkipMissing],1
+    mov edi,pkFiles
+    xor eax,eax
+    mov ecx,PK_FSIZE/4
+    rep stosd
+    invoke lstrcpyA,pkFiles,.sbMissPathA
+    invoke lstrcpyW,pkFiles+PK_FWNAME,.sbMissPathW
+    mov dword [pkFiles+PK_FPROJECT],925229
+    mov dword [pkFiles+PK_FID],4928200
+    mov dword [pkFiles+PK_FRESOLVED],1
+    stdcall PkDownloadFiles
+    test eax,eax
+    jz .failure
+    cmp [pkSkippedCount],1
+    jne .failure
+    cmp [pkLastBlockedProj],925229
+    jne .failure
+    cmp [pkLastBlockedFile],4928200
+    jne .failure
+    stdcall PkWriteSkippedManifest
+    test eax,eax
+    jz .failure
+    ; Test 4: PackSuggestImportFolder sanitizes trailing backslash ("TerraFirmaGreg-Modern\")
+    invoke lstrcpyW,packRoot,peRootW
+    invoke lstrcpyW,packImportNameW,.tfgBadNameW
+    invoke lstrcpyA,packImportHashA,.sbSha1A
+    stdcall PackSuggestImportFolder
+    invoke lstrcmpiW,packImportFolderW,.tfgCleanNameW
+    test eax,eax
+    jnz .failure
+    jmp .success
+.sbOutRelW du '\mods\SoulBinding1.20.1(Forge)vs1.0.2.jar',0
+.sbPathA db 'mods/SoulBinding1.20.1(Forge)vs1.0.2.jar',0
+.sbPathW du 'mods/SoulBinding1.20.1(Forge)vs1.0.2.jar',0
+.sbSha1A db 'ede973f3d0ef2379f82bce0eb0716b598d09f5c0',0
+.ovrYesA db 'mods/BundledBlocked.jar',0
+.ovrNoA db 'mods/NotInOverrides.jar',0
+.sbMissPathA db 'mods/SoulBindingMissing.jar',0
+.sbMissPathW du 'mods/SoulBindingMissing.jar',0
+.tfgBadNameW du 'TerraFirmaGreg-Modern\',0
+.tfgCleanNameW du 'TerraFirmaGreg-Modern',0
+.blockedCollectCheck:
+    ; Verify Prism-style multi-mod blocked collection + direct /download/<fileId> URL + safe URL check.
+    invoke lstrcpyA,pkValue,.cfGoodWeb
+    stdcall PkSafeCfWebUrl,pkValue
+    test eax,eax
+    jz .f91
+    invoke lstrcmpiA,pkValue,.cfGoodWebTrim
+    test eax,eax
+    jnz .f92
+    stdcall PkSafeCfWebUrl,.cfEvilWeb
+    test eax,eax
+    jnz .f93
+    ; Put 3 entries: [0]=blocked with websiteUrl, [1]=local in extra-mods (must still succeed!), [2]=blocked without websiteUrl.
+    invoke lstrcpyW,packExtraModsRoot,peRootW
+    invoke lstrcatW,packExtraModsRoot,pkExtraModsSuffix
+    invoke lstrcpyW,pkStage,peRootW
+    invoke lstrcpyW,pkArchive,peDestW
+    mov [pkFormat],2
+    mov [pkFileCount],3
+    mov [pkSkipMissing],0
+    ; Zero 3 records
+    mov edi,pkFiles
+    xor eax,eax
+    mov ecx,(PK_FSIZE*3)/4
+    rep stosd
+    ; Entry 0: blocked SoulBinding with websiteUrl -> expects https://www.curseforge.com/minecraft/mc-mods/soulbinding/download/4928200
+    invoke lstrcpyA,pkFiles,.sbMissPathA
+    invoke lstrcpyW,pkFiles+PK_FWNAME,.sbMissPathW
+    mov dword [pkFiles+PK_FPROJECT],925229
+    mov dword [pkFiles+PK_FID],4928200
+    mov dword [pkFiles+PK_FCLASS],6
+    mov dword [pkFiles+PK_FRESOLVED],1
+    invoke lstrcpyA,pkFiles+PK_FWEB,.cfGoodWebTrim
+    ; Entry 1: satisfied from extra-mods/ in the SAME pass even though Entry 0 was blocked!
+    invoke lstrcpyA,pkFiles+PK_FSIZE,.sbPathA
+    invoke lstrcpyW,pkFiles+PK_FSIZE+PK_FWNAME,.sbPathW
+    invoke lstrcpyA,pkFiles+PK_FSIZE+PK_FHASH,.sbSha1A
+    mov dword [pkFiles+PK_FSIZE+PK_FPROJECT],100001
+    mov dword [pkFiles+PK_FSIZE+PK_FID],200001
+    mov dword [pkFiles+PK_FSIZE+PK_FCLASS],6
+    mov dword [pkFiles+PK_FSIZE+PK_FRESOLVED],1
+    ; Entry 2: blocked without websiteUrl -> expects https://www.curseforge.com/projects/777777/files/888888
+    invoke lstrcpyA,pkFiles+(PK_FSIZE*2),.cfSecondPathA
+    invoke lstrcpyW,pkFiles+(PK_FSIZE*2)+PK_FWNAME,.cfSecondPathW
+    mov dword [pkFiles+(PK_FSIZE*2)+PK_FPROJECT],777777
+    mov dword [pkFiles+(PK_FSIZE*2)+PK_FID],888888
+    mov dword [pkFiles+(PK_FSIZE*2)+PK_FCLASS],6
+    mov dword [pkFiles+(PK_FSIZE*2)+PK_FRESOLVED],1
+    stdcall PkDownloadFiles
+    ; Must return 0 because 2 mods are blocked, while Entry 1 was STILL copied!
+    test eax,eax
+    jnz .f94
+    cmp [pkBlockedCount],2
+    jne .f95
+    invoke lstrcmpiA,pkBlockedItems+PK_B_URL,.cfExpectDl0
+    test eax,eax
+    jnz .f96
+    invoke lstrcmpiA,pkBlockedItems+PK_B_SIZE+PK_B_URL,.cfExpectDl1
+    test eax,eax
+    jnz .f97
+    jmp .success
+.f91: invoke ExitProcess,91
+.f92: invoke ExitProcess,92
+.f93: invoke ExitProcess,93
+.f94: invoke ExitProcess,94
+.f95:
+    mov eax,[pkBlockedCount]
+    add eax,100
+    invoke ExitProcess,eax
+.f96: invoke ExitProcess,96
+.f97: invoke ExitProcess,97
+.cfGoodWeb db 'https://www.curseforge.com/minecraft/mc-mods/soulbinding/',0
+.cfGoodWebTrim db 'https://www.curseforge.com/minecraft/mc-mods/soulbinding',0
+.cfEvilWeb db 'https://evil.example.com/minecraft/mc-mods/soulbinding',0
+.cfSecondPathA db 'mods/SecondBlocked.jar',0
+.cfSecondPathW du 'mods/SecondBlocked.jar',0
+.cfExpectDl0 db 'https://www.curseforge.com/minecraft/mc-mods/soulbinding/download/4928200',0
+.cfExpectDl1 db 'https://www.curseforge.com/projects/777777/files/888888',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -201,7 +593,6 @@ def run_tests(work):
     local_mod = game / "mods/second.jar"
     local_mod.write_bytes(b"local mod with a catalog match")
     worker(7, local_mod)
-    worker(8, local_mod)
 
     for kind, manifest in enumerate(["modrinth.index.json", "manifest.json", "mmc-pack.json", "mcbbs.packmeta"], 1):
         path = work / (f"export-{kind}" + (".mrpack" if kind == 1 else ".zip"))
@@ -216,8 +607,7 @@ def run_tests(work):
                 assert refs["mods/second.jar"]["hashes"]["sha512"] == hashlib.sha512(local_mod.read_bytes()).hexdigest()
                 assert "overrides/" + mod_path not in out.namelist()
             if kind == 2:
-                assert meta["files"] == [dict(projectID=1234, fileID=5678, required=True)]
-                assert "overrides/mods/second.jar" not in out.namelist()
+                assert "overrides/mods/second.jar" in out.namelist()
             if kind == 4:
                 companion = json.loads(out.read("manifest.json"))
                 assert companion["minecraft"]["version"] == "1.20.1"
@@ -326,6 +716,284 @@ def run_tests(work):
     with ZipFile(edited) as out:
         assert [f["path"] for f in json.loads(out.read("modrinth.index.json"))["files"]] == ["mods/second.jar"]
         assert out.read("overrides/" + mod_path) == b"user edit"
+
+    # ---- Prism Launcher compatibility & edge-case tests ----
+    # 1. URL trust and percent-encoding for spaces/brackets in CDN URLs.
+    worker("A", work / "dummy.zip")
+
+    # 2. Windows backslash paths and leading ./ prefixes.
+    bs_pack = work / "backslash-dot.zip"
+    with ZipFile(bs_pack, "w", ZIP_DEFLATED) as z:
+        z.writestr("./manifest.json", json.dumps(dict(
+            manifestType="minecraftModpack", manifestVersion=1, name="WinZip",
+            overrides="overrides/", files=[],
+            minecraft=dict(version="1.20.1", modLoaders=[dict(id="Forge-1.20.1-47.2.0")]))))
+        z.writestr("overrides\\config\\win.cfg", b"backslash-ok")
+        z.writestr("./overrides/config/dot.cfg", b"dotslash-ok")
+    worker(0, bs_pack, expect=2)
+    bs_dest = work / "bs-dest"
+    worker(5, bs_pack, root=bs_dest)
+    assert (bs_dest / "config/win.cfg").read_bytes() == b"backslash-ok"
+    assert (bs_dest / "config/dot.cfg").read_bytes() == b"dotslash-ok"
+
+    # 3. GBK (non-UTF-8, flag bit 11 = 0) Chinese filenames.
+    gbk_pack = work / "gbk.zip"
+    gbk_name = "overrides/config/中文配置/设置.txt".encode("gbk")
+    gbk_data = b"gbk-payload"
+    gbk_crc = binascii.crc32(gbk_data) & 0xFFFFFFFF
+    mf_bytes = json.dumps(cf).encode("utf-8")
+    mf_crc = binascii.crc32(mf_bytes) & 0xFFFFFFFF
+    def raw_zip(items):
+        # items: list of (raw_name_bytes, data_bytes, flag_bits, use_dd)
+        local_parts, central_parts = [], []
+        offset = 0
+        for rname, rdata, flags, use_dd in items:
+            rcrc = binascii.crc32(rdata) & 0xFFFFFFFF
+            lh_crc, lh_csz, lh_usz = (0, 0, 0) if use_dd else (rcrc, len(rdata), len(rdata))
+            lh = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, flags, 0, 0, 0,
+                             lh_crc, lh_csz, lh_usz, len(rname), 0) + rname + rdata
+            if use_dd:
+                lh += struct.pack("<IIII", 0x08074B50, rcrc, len(rdata), len(rdata))
+            ch = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, flags, 0, 0, 0,
+                             rcrc, len(rdata), len(rdata), len(rname), 0, 0, 0, 0, 0, offset) + rname
+            local_parts.append(lh)
+            central_parts.append(ch)
+            offset += len(lh)
+        cdir = b"".join(central_parts)
+        eocd = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(items), len(items), len(cdir), offset, 0)
+        return b"".join(local_parts) + cdir + eocd
+
+    gbk_pack.write_bytes(raw_zip([
+        (b"manifest.json", mf_bytes, 0, False),
+        (gbk_name, gbk_data, 0, False),
+    ]))
+    worker(0, gbk_pack, expect=2)
+    gbk_dest = work / "gbk-dest"
+    worker(5, gbk_pack, root=gbk_dest)
+    assert (gbk_dest / "config/中文配置/设置.txt").read_bytes() == gbk_data
+
+    # 4. Stored entry with Data Descriptor (GP bit 3 = 0x08, Java/Go/macOS zip).
+    dd_pack = work / "stored-dd.zip"
+    dd_pack.write_bytes(raw_zip([
+        (b"manifest.json", mf_bytes, 0x08, True),
+        (b"overrides/config/dd.cfg", b"stored-with-dd", 0x08, True),
+    ]))
+    worker(0, dd_pack, expect=2)
+    dd_dest = work / "dd-dest"
+    worker(5, dd_pack, root=dd_dest)
+    assert (dd_dest / "config/dd.cfg").read_bytes() == b"stored-with-dd"
+
+    # 5. Wrapped folder with glob brackets [1.20.1] + __MACOSX/.DS_Store junk + duplicate entry.
+    glob_pack = work / "glob-junk.zip"
+    with ZipFile(glob_pack, "w", ZIP_DEFLATED) as z:
+        z.writestr("[1.20.1] MyPack/manifest.json", json.dumps(cf))
+        z.writestr("[1.20.1] MyPack/overrides/config/dup.cfg", b"older")
+        z.writestr("[1.20.1] MyPack/overrides/config/dup.cfg", b"newer")
+        z.writestr("__MACOSX/[1.20.1] MyPack/._manifest.json", b"appledouble")
+        z.writestr("[1.20.1] MyPack/.DS_Store", b"junk")
+    worker(0, glob_pack, expect=2)
+    glob_dest = work / "glob-dest"
+    worker(5, glob_pack, root=glob_dest)
+    assert (glob_dest / "config/dup.cfg").read_bytes() == b"newer"
+    assert not (glob_dest / ".DS_Store").exists()
+
+    # 6. Prism/MultiMC pack: Quilt hashed, disabled component, cachedVersion, long notes=,
+    # PreLaunchCommand=, empty .minecraft/ + populated minecraft/, launcher-owned files skipped.
+    prism_pack = work / "prism-quilt.zip"
+    mmc_meta = dict(formatVersion=1, components=[
+        dict(uid="org.lwjgl3", version="3.3.2"),
+        dict(uid="net.minecraft", cachedVersion="1.20.1"),
+        dict(uid="org.quiltmc.hashed", version="1.20.1"),
+        dict(uid="org.quiltmc.quilt-loader", version="0.26.4"),
+        dict(uid="net.minecraftforge", version="47.2.0", disabled=True),
+        dict(uid="net.minecraft.java", version="17"),
+        dict(uid="com.example.custom", version="1.0", cachedVolatile=True),
+    ])
+    long_notes = "A" * 3200
+    cfg_text = f"[General]\nname=\"Prism Quilt Pack\"\nnotes={long_notes}\nPreLaunchCommand=calc.exe\n"
+    with ZipFile(prism_pack, "w", ZIP_DEFLATED) as z:
+        z.writestr("mmc-pack.json", json.dumps(mmc_meta))
+        z.writestr("instance.cfg", cfg_text)
+        z.writestr(".minecraft/", b"")
+        z.writestr("minecraft/config/prism.cfg", b"prism-ok")
+        z.writestr("minecraft/launcher_profiles.json", b"{}")
+        z.writestr("minecraft/versions/old/old.json", b"{}")
+    worker(0, prism_pack, expect=3)
+    prism_dest = work / "prism-dest"
+    worker(5, prism_pack, root=prism_dest)
+    assert (prism_dest / "config/prism.cfg").read_bytes() == b"prism-ok"
+    assert not (prism_dest / "launcher_profiles.json").exists()
+    assert not (prism_dest / "versions/old/old.json").exists()
+
+    # 7. Prism pack with NO instance.cfg (falls back to archive basename).
+    prism_nocfg = work / "PrismNoCfg.zip"
+    archive(prism_nocfg, {
+        "mmc-pack.json": dict(formatVersion=1, components=[dict(uid="net.minecraft", version="1.20.1")]),
+        ".minecraft/config/ok.txt": b"nocfg-ok",
+    })
+    worker(0, prism_nocfg, expect=3)
+    nocfg_dest = work / "nocfg-dest"
+    worker(5, prism_nocfg, root=nocfg_dest)
+    assert (nocfg_dest / "config/ok.txt").read_bytes() == b"nocfg-ok"
+
+    # 8. Modrinth pack: omitted env.client, sha512-only, empty downloads[], Forge <mc>- prefix,
+    # >2 dependencies, and third-party HTTPS URL.
+    mr_compat = work / "mr-compat.mrpack"
+    mr_data = dict(
+        formatVersion=1, game="minecraft", name="MR Compat", versionId="1.0",
+        files=[
+            dict(path="./mods/example.jar",
+                 hashes=dict(sha512=hashlib.sha512(payload).hexdigest()),
+                 env=dict(server="unsupported"),
+                 downloads=["https://example.org/files/My Mod [1.20.1].jar"],
+                 fileSize=len(payload)),
+            dict(path="mods/local-only.jar",
+                 hashes=dict(sha1=sha1),
+                 downloads=[],
+                 fileSize=len(payload)),
+        ],
+        dependencies={"minecraft": "1.20.1", "forge": "1.20.1-47.2.0", "extra": "1.0"},
+    )
+    archive(mr_compat, {"modrinth.index.json": mr_data, "overrides/config/mr.txt": b"mr-ok"})
+    worker(0, mr_compat, expect=1)
+
+    # 9. MCBBS pack: >2 addons (optifine ignored), Forge <mc>- prefix, optional hash, required:false curse.
+    mcbbs_compat = work / "mcbbs-compat.zip"
+    mcbbs_meta = dict(
+        manifestType="minecraftModpack", manifestVersion=2, name="MCBBS Compat",
+        addons=[
+            dict(id="game", version="1.20.1"),
+            dict(id="forge", version="1.20.1-47.2.0"),
+            dict(id="optifine", version="HD_U_I6"),
+        ],
+        files=[
+            dict(type="addon", path="config/nohash.cfg"),
+            dict(type="curse", projectID=999999, fileID=888888, required=False),
+        ],
+    )
+    archive(mcbbs_compat, {"mcbbs.packmeta": mcbbs_meta, "overrides/config/nohash.cfg": b"mcbbs-ok"})
+    worker(0, mcbbs_compat, expect=4)
+    mcbbs_dest = work / "mcbbs-dest"
+    worker(5, mcbbs_compat, root=mcbbs_dest)
+    assert (mcbbs_dest / "config/nohash.cfg").read_bytes() == b"mcbbs-ok"
+
+    # 10. Security invariants MUST still reject path traversal, DOS device names, and Prism patches.
+    for bad_name, bad_entries in [
+        ("traversal.zip", {"manifest.json": cf, "overrides/../escape.txt": b"x"}),
+        ("absolute.zip", {"manifest.json": cf, "/etc/passwd": b"x"}),
+        ("dosdev.zip", {"manifest.json": cf, "overrides/CON.txt": b"x"}),
+        ("prism-patch.zip", {
+            "mmc-pack.json": dict(formatVersion=1, components=[dict(uid="net.minecraft", version="1.20.1")]),
+            "patches/custom.json": b"{}",
+        }),
+    ]:
+        bad_path = work / bad_name
+        archive(bad_path, bad_entries)
+        worker(0, bad_path, expect=99)
+
+    # 11. PCL-CE Chinese search, Pinyin, fuzzy similarity, Modrinth URL paste & top-hit boost.
+    worker("B", work / "dummy.zip")
+
+    # 12. Prism-style Minecraft game version upgrade (1.20.1 -> 1.21.1) and atomic rollback restore.
+    vc_root = work / "vc-root"
+    for ver_id, jar_bytes in [("1.20.1", b"PK\x03\x04mc-1.20.1-client"), ("1.21.1", b"PK\x03\x04mc-1.21.1-client")]:
+        vd = vc_root / "versions" / ver_id
+        vd.mkdir(parents=True)
+        (vd / f"{ver_id}.jar").write_bytes(jar_bytes)
+        v_sha1 = hashlib.sha1(jar_bytes).hexdigest()
+        (vd / f"{ver_id}.json").write_text(json.dumps(dict(
+            id=ver_id, mainClass="net.minecraft.client.main.Main",
+            arguments=dict(game=[], jvm=[]), libraries=[],
+            downloads=dict(client=dict(sha1=v_sha1, url="https://example.invalid/client.jar")),
+        )))
+    # Create an isolated instance currently on 1.20.1 with a world save that must survive upgrade/downgrade!
+    inst_dir = vc_root / "versions/MyInstance"
+    inst_dir.mkdir(parents=True)
+    jar20 = b"PK\x03\x04mc-1.20.1-client"
+    jar21 = b"PK\x03\x04mc-1.21.1-client"
+    sha20 = hashlib.sha1(jar20).hexdigest()
+    sha21 = hashlib.sha1(jar21).hexdigest()
+    (inst_dir / "MyInstance.jar").write_bytes(jar20)
+    (inst_dir / "MyInstance.json").write_text(json.dumps(dict(
+        id="MyInstance", offsetBase="1.20.1", offsetNormalized=True,
+        mainClass="net.minecraft.client.main.Main",
+        arguments=dict(game=[], jvm=[]), libraries=[],
+        downloads=dict(client=dict(sha1=sha20, url="https://example.invalid/client.jar")),
+    )))
+    (inst_dir / "natives").mkdir()
+    (inst_dir / "game/saves/World1").mkdir(parents=True)
+    (inst_dir / "game/saves/World1/level.dat").write_bytes(b"my-world")
+    worker("C", work / "dummy.zip", root=vc_root)
+    upgraded_meta = json.loads((inst_dir / "MyInstance.json").read_text())
+    assert upgraded_meta["id"] == "MyInstance"
+    assert upgraded_meta["offsetBase"] == "1.21.1"
+    assert (inst_dir / "MyInstance.jar").read_bytes() == jar21
+    assert (inst_dir / "game/saves/World1/level.dat").read_bytes() == b"my-world"
+    assert "offsetLoaderBeforeJar" in upgraded_meta
+    # Now restore (downgrade back to 1.20.1 via rollback)!
+    worker("D", work / "dummy.zip", root=vc_root)
+    restored_meta = json.loads((inst_dir / "MyInstance.json").read_text())
+    assert restored_meta["offsetBase"] == "1.20.1"
+    assert (inst_dir / "MyInstance.jar").read_bytes() == jar20
+    assert (inst_dir / "game/saves/World1/level.dat").read_bytes() == b"my-world"
+
+    # 13. Prism-style atomic mod replacement (upgrade/downgrade preserving .disabled & moving old to trash).
+    mr_root = work / "mod-replace-root"
+    (mr_root / "mods").mkdir(parents=True)
+    (mr_root / "mods/old-mod.jar.disabled").write_bytes(b"PK\x03\x04old-mod")
+    new_jar_data = b"PK\x03\x04new-upgraded-mod-zip"
+    new_sha1 = hashlib.sha1(new_jar_data).hexdigest()
+    cache_dir = mr_root / ".offset-mod-cache"
+    cache_dir.mkdir(parents=True)
+    cached_jar = cache_dir / f"{new_sha1}.jar"
+    cached_jar.write_bytes(new_jar_data)
+    worker("E", cached_jar, root=mr_root)
+    assert not (mr_root / "mods/old-mod.jar.disabled").exists()
+    assert (mr_root / "mods/upgraded-mod.jar.disabled").read_bytes() == new_jar_data
+    trashed = list((mr_root / "mods/.offset-trash").rglob("old-mod.jar.disabled"))
+    assert len(trashed) == 1 and trashed[0].read_bytes() == b"PK\x03\x04old-mod"
+
+    # 14. Ensure zero official CurseForge API or API key symbols remain in src/.
+    for src_file in (ROOT / "src").glob("*.inc"):
+        txt = src_file.read_text(encoding="utf-8", errors="ignore")
+        assert "api.curseforge.com" not in txt, src_file.name
+        assert "curseApiKey" not in txt, src_file.name
+    assert not (ROOT / "src/curseforge.inc").exists()
+
+    # 15. Verify launcher version 1.1.0 and all 6 themes (Light+Dark + INI roundtrip + fallback).
+    worker("F", work / "theme-test.ini")
+    assert 'version="1.1.0.0"' in (ROOT / "src/app.manifest").read_text(encoding="utf-8")
+    assert "'FileVersion','1.1.0'" in (ROOT / "src/main.asm").read_text(encoding="utf-8")
+
+    # 16. Verify root extra-mods hash lookup, overrides/ bundled mod rescue, skip-missing-mods & missing-mods.txt.
+    ex_root = work / "extra-skip-test"
+    (ex_root / "extra-mods").mkdir(parents=True)
+    (ex_root / "mods").mkdir(parents=True)
+    sb_bytes = b"PK\x03\x04soulbinding-fake-jar-payload"
+    assert hashlib.sha1(sb_bytes).hexdigest() == "ede973f3d0ef2379f82bce0eb0716b598d09f5c0"
+    # Save with browser-renamed "(1)" filename inside root extra-mods/!
+    (ex_root / "extra-mods/SoulBinding1.20.1(Forge)vs1.0.2 (1).jar").write_bytes(sb_bytes)
+    ovr_zip = work / "ovr-rescue.zip"
+    archive(ovr_zip, {
+        "manifest.json": cf,
+        "overrides/mods/BundledBlocked.jar": b"PK\x03\x04bundled-mod",
+    })
+    worker("G", ovr_zip, root=ex_root)
+    assert (ex_root / "mods/SoulBinding1.20.1(Forge)vs1.0.2.jar").read_bytes() == sb_bytes
+    missing_txt = (ex_root / "missing-mods.txt").read_text(encoding="utf-8-sig")
+    assert "SoulBindingMissing.jar" in missing_txt
+    assert ("https://www.curseforge.com/minecraft/mc-mods/soulbinding/download/4928200" in missing_txt
+            or "https://www.curseforge.com/projects/925229/files/4928200" in missing_txt)
+
+    # 17. Verify Prism-style multi-mod blocked collection + direct /download/<fileId> URLs
+    # while downloadable/local mods in the same pass still complete cleanly.
+    blk_root = work / "blocked-collect-test"
+    (blk_root / "extra-mods").mkdir(parents=True)
+    (blk_root / "mods").mkdir(parents=True)
+    (blk_root / "extra-mods/SoulBinding1.20.1(Forge)vs1.0.2.jar").write_bytes(sb_bytes)
+    worker("H", ovr_zip, root=blk_root)
+    assert (blk_root / "mods/SoulBinding1.20.1(Forge)vs1.0.2.jar").read_bytes() == sb_bytes
+
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 
 

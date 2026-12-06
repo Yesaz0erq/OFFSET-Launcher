@@ -1,4 +1,5 @@
 ; Read-only import inspection and common launcher-instance archive metadata.
+; Matches Prism Launcher format detection, component handling, and INI parsing.
 ; No launcher configuration or third-party command is executed during import.
 PK_MANIFEST_MAX = 8388608
 section '.pimpd' data readable writeable
@@ -10,7 +11,6 @@ packInspectBytes dd 0
 pkManifestIndex dd 0
 pkCaptureSize dd 0
 pkEmbeddedCount dd 0
-piSecurity dd 12,0,1
 pkMcbbsManifest db 'mcbbs.packmeta',0
 pkMmcManifest db 'mmc-pack.json',0
 pkInstanceCfg db 'instance.cfg',0
@@ -19,8 +19,10 @@ pkMinecraftAlt db 'minecraft',0
 pkMmcDefaultName db 'Imported instance',0
 pkKeyComponents db 'components',0
 pkKeyUid db 'uid',0
+pkKeyCachedVersion db 'cachedVersion',0
 pkKeyDependencyOnly db 'dependencyOnly',0
 pkKeyCachedDependencyOnly db 'cachedDependencyOnly',0
+pkKeyCachedVolatile db 'cachedVolatile',0
 pkKeyDisabled db 'disabled',0
 pkUidMinecraft db 'net.minecraft',0
 pkUidFabric db 'net.fabricmc.fabric-loader',0
@@ -30,14 +32,10 @@ pkUidQuilt db 'org.quiltmc.quilt-loader',0
 pkUidLwjgl db 'org.lwjgl',0
 pkUidLwjgl3 db 'org.lwjgl3',0
 pkUidIntermediary db 'net.fabricmc.intermediary',0
+pkUidQuiltHashed db 'org.quiltmc.hashed',0
+pkUidJava db 'net.minecraft.java',0
 pkCfgName db 'name',0
-pkCfgPre db 'PreLaunchCommand',0
-pkCfgPost db 'PostExitCommand',0
-pkCfgWrapper db 'WrapperCommand',0
-pkTarOutput db '-xOf',0
-pkTarFast db '--fast-read',0
-pkTarEnd db '--',0
-pkNull du 'NUL',0
+pkCfgGeneral db '[General]',0
 pkMsgInspect db '正在识别整合包…',0
 pkMsgChanged db '整合包文件已改变，请重新选择文件。',0
 packInspectName rb 256
@@ -54,27 +52,53 @@ pkMmcDataPrefix rb 512
 section '.pimpc' code readable executable
  nop
 
-; ZIP names have already passed exact central/local validation and safe paths.
-; Root manifests win over an unrelated manifest inside a payload. Otherwise
-; exactly one common wrapper directory is accepted, with no outside entries.
+; Manifest priority when multiple descriptors coexist (Prism-compatible):
+; 4 (MCBBS) > 3 (Prism/MultiMC) > 1 (Modrinth) > 2 (CurseForge).
+proc PkManifestPriority,kind
+ mov eax,[kind]
+ cmp eax,4
+ je .p4
+ cmp eax,3
+ je .p3
+ cmp eax,1
+ je .p2
+ cmp eax,2
+ je .p1
+ xor eax,eax
+ ret
+.p4: mov eax,4
+ ret
+.p3: mov eax,3
+ ret
+.p2: mov eax,2
+ ret
+.p1: mov eax,1
+ ret
+endp
+
+; ZIP names have already been decoded, normalized, and validated.
+; Root manifests win over wrapped manifests. When wrapped, exactly one common
+; wrapper directory is accepted (macOS metadata was already filtered out).
 proc PkDetectArchive uses ebx esi edi
- local pass:DWORD,index:DWORD,chosen:DWORD,kind:DWORD,prefixLength:DWORD
+ local pass:DWORD,index:DWORD,chosen:DWORD,kind:DWORD,prefixLength:DWORD,bestPrio:DWORD
  mov [pkManifest],0
  mov byte [pkArchivePrefix],0
  mov word [pkManifestPathW],0
  mov [pass],0
 .pass:
  mov [chosen],-1
+ mov [bestPrio],0
  mov [index],0
 .loop:
  mov eax,[index]
  cmp eax,[pkZipCount]
  jae .found
- imul ebx,eax,PK_ZSIZE
+ imul ebx,eax,PZ_REC_STRIDE
  add ebx,pkZipRecords
- cmp dword [ebx+1024],0
+ cmp dword [ebx+PZ_REC_DIR],0
  jne .next
- invoke WideCharToMultiByte,65001,0,ebx,-1,pkValue,4096,0,0
+ mov eax,[ebx+PZ_REC_NAME]
+ invoke WideCharToMultiByte,65001,0,eax,-1,pkValue,4096,0,0
  test eax,eax
  jz .bad
  mov esi,pkValue
@@ -104,43 +128,49 @@ proc PkDetectArchive uses ebx esi edi
  je .next
 .identify:
  mov [kind],1
- invoke lstrcmpA,edi,pkMrManifest
+ invoke lstrcmpiA,edi,pkMrManifest
  test eax,eax
  jz .candidate
  mov [kind],2
- invoke lstrcmpA,edi,pkCfManifest
+ invoke lstrcmpiA,edi,pkCfManifest
  test eax,eax
  jz .candidate
  mov [kind],3
- invoke lstrcmpA,edi,pkMmcManifest
+ invoke lstrcmpiA,edi,pkMmcManifest
  test eax,eax
  jz .candidate
  mov [kind],4
- invoke lstrcmpA,edi,pkMcbbsManifest
+ invoke lstrcmpiA,edi,pkMcbbsManifest
  test eax,eax
  jnz .next
 .candidate:
+ ; In wrapped pass, require all candidates to belong to the same wrapper prefix.
  cmp [chosen],-1
  je .choose
- ; HMCL also writes a CurseForge companion in the same archive root.
- cmp [pkManifest],2
- jne .companion
- cmp [kind],4
+ cmp [pass],0
+ je .comparePrio
+ invoke lstrlenA,pkArchivePrefix
+ cmp eax,[prefixLength]
  jne .bad
- jmp .choose
-.companion:
- cmp [pkManifest],4
+ mov esi,pkValue
+ mov edi,pkArchivePrefix
+ mov ecx,eax
+ repe cmpsb
  jne .bad
- cmp [kind],2
- jne .bad
- jmp .next
+.comparePrio:
+ stdcall PkManifestPriority,[kind]
+ cmp eax,[bestPrio]
+ jbe .next
 .choose:
+ stdcall PkManifestPriority,[kind]
+ mov [bestPrio],eax
  mov eax,[index]
  mov [chosen],eax
  mov [pkManifestIndex],eax
  mov eax,[kind]
  mov [pkManifest],eax
- invoke lstrcpyW,pkManifestPathW,ebx
+ mov eax,[ebx+PZ_REC_NAME]
+ invoke lstrcpyW,pkManifestPathW,eax
  mov esi,pkValue
  mov edi,pkArchivePrefix
  mov ecx,[prefixLength]
@@ -158,7 +188,7 @@ proc PkDetectArchive uses ebx esi edi
  jmp .pass
 .verifyWrapper:
  cmp [pass],0
- je .mmc
+ je .good
  invoke MultiByteToWideChar,65001,8,pkArchivePrefix,-1,pkWide,512
  test eax,eax
  jz .bad
@@ -167,23 +197,16 @@ proc PkDetectArchive uses ebx esi edi
  xor ebx,ebx
 .wrapperLoop:
  cmp ebx,[pkZipCount]
- jae .mmc
- imul esi,ebx,PK_ZSIZE
+ jae .good
+ imul esi,ebx,PZ_REC_STRIDE
  add esi,pkZipRecords
+ mov esi,[esi+PZ_REC_NAME]
  mov edi,pkWide
  mov ecx,[prefixLength]
  repe cmpsw
  jne .bad
  inc ebx
  jmp .wrapperLoop
-.mmc:
- cmp [pkManifest],3
- jne .good
- invoke lstrcpyA,pkValue,pkArchivePrefix
- stdcall ModAppend,pkValue,4096,pkInstanceCfg
- stdcall PkFindEntry,pkValue
- cmp eax,-1
- je .bad
 .good:
  mov eax,1
  ret
@@ -193,6 +216,7 @@ proc PkDetectArchive uses ebx esi edi
  ret
 endp
 
+; Look up a normalized UTF-8 path in pkZipNames in O(log N) + O(1) index recovery.
 proc PkFindEntry uses ebx esi,nameA
  invoke MultiByteToWideChar,65001,8,[nameA],-1,pkWide,512
  test eax,eax
@@ -200,55 +224,39 @@ proc PkFindEntry uses ebx esi,nameA
  stdcall PkNameIndex,pkZipNames,[pkZipCount],pkWide,0
  test eax,eax
  jz .bad
- cmp dword [eax+1024],0
+ mov ebx,[eax-4]
+ imul esi,ebx,PZ_REC_STRIDE
+ add esi,pkZipRecords
+ cmp dword [esi+PZ_REC_DIR],0
  jne .bad
- sub eax,pkZipRecords
- xor edx,edx
- mov ecx,PK_ZSIZE
- div ecx
+ mov eax,ebx
  ret
 .bad:
  or eax,-1
  ret
 endp
 
-; Read one indexed archive entry through a bounded stdout pipe. tar receives
-; no output directory, scripts, environment overrides or inherited stdin.
-; Returns HeapAlloc text or 0; caller owns it. No disk writes occur here.
+; Read one indexed archive entry directly in memory using native ZIP/Inflate.
+; No external tar.exe process, no disk writes, immune to glob characters like [...].
+; Returns HeapAlloc UTF-8 NUL-terminated text or 0; caller owns it.
 proc PkCaptureEntry uses ebx esi edi,index
  locals
-  readPipe dd ?
-  writePipe dd ?
-  inputFile dd ?
-  text dd ?
-  limit dd ?
-  used dd ?
-  available dd ?
-  got dd ?
-  exited dd ?
-  exitCode dd ?
-  started dd ?
+  text   dd ?
+  limit  dd ?
   result dd ?
-  startTick dd ?
-  info STARTUPINFO
-  process PROCESS_INFORMATION
  endl
- mov [readPipe],0
- mov [writePipe],0
- mov [inputFile],-1
  mov [text],0
  mov [result],0
- mov [started],0
- mov [used],0
- mov [exited],0
- invoke GetTickCount
- mov [startTick],eax
  mov eax,[index]
  cmp eax,[pkZipCount]
  jae .done
- imul ebx,eax,PK_ZSIZE
+ imul ebx,eax,PZ_REC_STRIDE
  add ebx,pkZipRecords
- mov eax,[ebx+1028]
+ cmp dword [ebx+PZ_REC_DIR],0
+ jne .done
+ cmp dword [ebx+PZ_REC_SIZE+4],0
+ jne .done
+ mov eax,[ebx+PZ_REC_SIZE]
  test eax,eax
  jz .done
  cmp eax,PK_MANIFEST_MAX
@@ -262,169 +270,20 @@ proc PkCaptureEntry uses ebx esi edi,index
  test eax,eax
  jz .done
  mov [text],eax
- cmp dword [ebx+PK_ZDATA],-1
- je .tarPath
- ; The import worker holds a sharing lock on pkArchive through this read.
- invoke CreateFileW,pkArchive,GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0
- cmp eax,-1
- je .done
- mov [inputFile],eax
- invoke SetFilePointer,eax,dword [ebx+PK_ZDATA],0,FILE_BEGIN
- cmp eax,[ebx+PK_ZDATA]
- jne .done
- invoke ReadFile,[inputFile],[text],[limit],addr got,0
+ stdcall PzExtractEntry,[index],0,[text],[limit]
  test eax,eax
  jz .done
- mov eax,[got]
- cmp eax,[limit]
- jne .done
- stdcall EzCrcInit
- stdcall EzCrcUpdate,-1,[text],[limit]
- not eax
- cmp eax,[ebx+PK_ZCRC]
- jne .done
  mov eax,[limit]
- mov [pkCaptureSize],eax
- mov esi,[text]
- mov byte [esi+eax],0
- invoke lstrlenA,esi
- cmp eax,[limit]
- jne .done
- mov [result],esi
- mov [text],0
- jmp .done
-.tarPath:
- invoke GetWindowsDirectoryW,eTarPath,990
- invoke lstrcatW,eTarPath,pkTarNative
- invoke GetFileAttributesW,eTarPath
- cmp eax,-1
- jne .tar
- invoke GetSystemDirectoryW,eTarPath,990
- invoke lstrcatW,eTarPath,pkTarName
- invoke GetFileAttributesW,eTarPath
- cmp eax,-1
- je .done
-.tar:
- stdcall LdCommandStart,eTarPath
- test eax,eax
- jz .done
- stdcall EAppendCommand,pkTarOutput
- stdcall LdCommandWide,pkArchive
- test eax,eax
- jz .done
- stdcall EAppendCommand,pkTarFast
- stdcall EAppendCommand,pkTarEnd
- stdcall LdCommandWide,ebx
- test eax,eax
- jz .done
- invoke MultiByteToWideChar,65001,8,eCommand,-1,eCmd,32768
- test eax,eax
- jz .done
- invoke CreatePipe,addr readPipe,addr writePipe,piSecurity,0
- test eax,eax
- jz .done
- invoke SetHandleInformation,[readPipe],1,0
- test eax,eax
- jz .done
- invoke CreateFileW,pkNull,GENERIC_READ+GENERIC_WRITE,FILE_SHARE_READ+FILE_SHARE_WRITE,piSecurity,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0
- cmp eax,-1
- je .done
- mov [inputFile],eax
- lea edi,[info]
- xor eax,eax
- mov ecx,sizeof.STARTUPINFO/4
- rep stosd
- mov [info.cb],sizeof.STARTUPINFO
- mov [info.dwFlags],STARTF_USESTDHANDLES
- mov eax,[inputFile]
- mov [info.hStdInput],eax
- mov [info.hStdError],eax
- mov eax,[writePipe]
- mov [info.hStdOutput],eax
- invoke CreateProcessW,eTarPath,eCmd,0,0,1,08000000h,0,0,addr info,addr process
- test eax,eax
- jz .done
- mov [started],1
- invoke CloseHandle,[process.hThread]
- invoke CloseHandle,[writePipe]
- mov [writePipe],0
-.pump:
- invoke GetTickCount
- sub eax,[startTick]
- cmp eax,60000
- jae .terminate
- cmp [engineCancel],0
- jne .terminate
- cmp [modCancel],0
- jne .terminate
- invoke PeekNamedPipe,[readPipe],0,0,0,addr available,0
- test eax,eax
- jz .endPipe
- mov eax,[available]
- test eax,eax
- jz .wait
- mov ecx,[limit]
- sub ecx,[used]
- cmp eax,ecx
- ja .terminate
- mov esi,[text]
- add esi,[used]
- invoke ReadFile,[readPipe],esi,[available],addr got,0
- test eax,eax
- jz .terminate
- mov eax,[got]
- add [used],eax
- jmp .pump
-.wait:
- cmp [exited],1
- je .endPipe
- invoke WaitForSingleObject,[process.hProcess],50
- test eax,eax
- jnz .pump
- mov [exited],1
- jmp .pump
-.terminate:
- invoke TerminateProcess,[process.hProcess],1
- invoke WaitForSingleObject,[process.hProcess],5000
- jmp .done
-.endPipe:
- invoke WaitForSingleObject,[process.hProcess],5000
- test eax,eax
- jnz .terminate
- invoke GetExitCodeProcess,[process.hProcess],addr exitCode
- test eax,eax
- jz .done
- cmp [exitCode],0
- jne .done
- mov eax,[used]
- cmp eax,[limit]
- jne .done
  mov [pkCaptureSize],eax
  mov esi,[text]
  mov byte [esi+eax],0
  ; Embedded NUL would otherwise hide manifest or INI suffixes from parsing.
  invoke lstrlenA,esi
- cmp eax,[used]
+ cmp eax,[limit]
  jne .done
  mov [result],esi
  mov [text],0
 .done:
- cmp [started],0
- je .handles
- invoke CloseHandle,[process.hProcess]
-.handles:
- cmp [readPipe],0
- je .write
- invoke CloseHandle,[readPipe]
-.write:
- cmp [writePipe],0
- je .null
- invoke CloseHandle,[writePipe]
-.null:
- cmp [inputFile],-1
- je .free
- invoke CloseHandle,[inputFile]
-.free:
  stdcall FreeMem,[text]
  mov eax,[result]
  ret
@@ -485,6 +344,10 @@ proc PackInspect uses ebx esi edi,archivePathW
  add eax,[pkEmbeddedCount]
  mov [packInspectFiles],eax
  mov eax,[pkZipTotal]
+ cmp [pkZipTotalHi],0
+ je .bytesOk
+ or eax,-1
+.bytesOk:
  mov [packInspectBytes],eax
  mov [packInspectReady],1
  mov [result],1
@@ -513,9 +376,85 @@ proc PackInspect uses ebx esi edi,archivePathW
  ret
 endp
 
+; Derive a fallback pack name from the archive basename (stripped of extension).
+proc PkFallbackArchiveName uses ebx esi edi
+ invoke lstrcpyA,packInstalledName,pkMmcDefaultName
+ mov esi,pkArchive
+ mov edi,esi
+.findSlash:
+ lodsw
+ test ax,ax
+ jz .found
+ cmp ax,92
+ je .mark
+ cmp ax,'/'
+ jne .findSlash
+.mark:
+ mov edi,esi
+ jmp .findSlash
+.found:
+ invoke WideCharToMultiByte,65001,0,edi,-1,pkValue,256,0,0
+ test eax,eax
+ jz .done
+ ; Strip trailing .zip / .mrpack extension if present.
+ invoke lstrlenA,pkValue
+ mov ecx,eax
+ lea esi,[pkValue+ecx]
+.findDot:
+ cmp esi,pkValue
+ jbe .copy
+ dec esi
+ cmp byte [esi],'.'
+ jne .findDot
+ cmp esi,pkValue
+ je .copy
+ mov byte [esi],0
+.copy:
+ cmp byte [pkValue],0
+ je .done
+ invoke lstrcpyA,packInstalledName,pkValue
+.done:
+ stdcall PkQuoteInstalledName
+ ret
+endp
+
+; JSON-quote packInstalledName into pkNameRaw for the .offset-pack.json marker.
+proc PkQuoteInstalledName uses esi edi
+ mov esi,packInstalledName
+ mov edi,pkNameRaw
+ mov al,'"'
+ stosb
+.quote:
+ lodsb
+ test al,al
+ jz .close
+ cmp al,32
+ jb .space
+ cmp al,'"'
+ je .escape
+ cmp al,92
+ jne .copy
+.escape:
+ mov byte [edi],92
+ inc edi
+.copy:
+ stosb
+ jmp .quote
+.space:
+ mov al,' '
+ stosb
+ jmp .quote
+.close:
+ mov al,'"'
+ stosb
+ mov byte [edi],0
+ mov eax,1
+ ret
+endp
+
 ; Prism and MultiMC export the same versioned component-list structure.
-; Only standard Minecraft/loader components are translated to our installer.
-; Custom patches, launch commands and arbitrary components are not executed.
+; Matches Prism PackProfile: skips disabled, runtime, intermediary, and volatile
+; components; falls back to cachedVersion; supports optional instance.cfg.
 proc PkReadMmc uses ebx esi edi,root
  locals
   list dd ?
@@ -543,7 +482,7 @@ proc PkReadMmc uses ebx esi edi,root
  stdcall JsonCount,[pkContext],eax
  test eax,eax
  jz .done
- cmp eax,16
+ cmp eax,64
  ja .done
  mov [count],eax
  mov [index],0
@@ -553,49 +492,57 @@ proc PkReadMmc uses ebx esi edi,root
  jae .componentsDone
  stdcall JsonAt,[pkContext],[list],eax
  mov [item],eax
+ ; Skip disabled components (Prism allows disabled entries in mmc-pack.json).
  stdcall JsonGet,[pkContext],eax,pkKeyDisabled
  test eax,eax
  jz .uid
  stdcall JsonBool,[pkContext],eax
- test eax,eax
- jnz .done
+ cmp eax,1
+ je .next
 .uid:
  mov eax,[item]
  stdcall JsonGet,[pkContext],eax,pkKeyUid
  stdcall PkString,[pkContext],eax,pkValue,4096
  test eax,eax
  jz .done
- invoke lstrcmpA,pkValue,pkUidMinecraft
+ invoke lstrcmpiA,pkValue,pkUidMinecraft
  test eax,eax
  jz .minecraft
  mov ebx,1
- invoke lstrcmpA,pkValue,pkUidFabric
+ invoke lstrcmpiA,pkValue,pkUidFabric
  test eax,eax
  jz .loader
  mov ebx,2
- invoke lstrcmpA,pkValue,pkUidForge
+ invoke lstrcmpiA,pkValue,pkUidForge
  test eax,eax
  jz .loader
  mov ebx,3
- invoke lstrcmpA,pkValue,pkUidNeo
+ invoke lstrcmpiA,pkValue,pkUidNeo
  test eax,eax
  jz .loader
  mov ebx,4
- invoke lstrcmpA,pkValue,pkUidQuilt
+ invoke lstrcmpiA,pkValue,pkUidQuilt
  test eax,eax
  jz .loader
- ; Runtime libraries selected transitively by Minecraft/loader metadata may
- ; appear in exports. Only dependency-only records may be elided here.
- invoke lstrcmpA,pkValue,pkUidLwjgl3
+ ; Standard runtime/intermediary components (LWJGL, Fabric Intermediary,
+ ; Quilt Hashed, Java runtime) are managed by OFFSET's profile normalizer.
+ invoke lstrcmpiA,pkValue,pkUidLwjgl3
  test eax,eax
- jz .dependency
- invoke lstrcmpA,pkValue,pkUidLwjgl
+ jz .next
+ invoke lstrcmpiA,pkValue,pkUidLwjgl
  test eax,eax
- jz .dependency
- invoke lstrcmpA,pkValue,pkUidIntermediary
+ jz .next
+ invoke lstrcmpiA,pkValue,pkUidIntermediary
  test eax,eax
- jnz .done
-.dependency:
+ jz .next
+ invoke lstrcmpiA,pkValue,pkUidQuiltHashed
+ test eax,eax
+ jz .next
+ invoke lstrcmpiA,pkValue,pkUidJava
+ test eax,eax
+ jz .next
+ ; Any other component marked dependencyOnly / cachedDependencyOnly / cachedVolatile
+ ; is safely elided instead of aborting the modpack import.
  stdcall JsonGet,[pkContext],[item],pkKeyDependencyOnly
  stdcall JsonBool,[pkContext],eax
  cmp eax,1
@@ -603,14 +550,19 @@ proc PkReadMmc uses ebx esi edi,root
  stdcall JsonGet,[pkContext],[item],pkKeyCachedDependencyOnly
  stdcall JsonBool,[pkContext],eax
  cmp eax,1
- jne .done
+ je .next
+ stdcall JsonGet,[pkContext],[item],pkKeyCachedVolatile
+ stdcall JsonBool,[pkContext],eax
+ cmp eax,1
+ je .next
+ ; Ignore other non-essential Prism metadata components instead of failing.
  jmp .next
 .minecraft:
  stdcall PkMmcVersion,[item]
  test eax,eax
  jz .done
  cmp byte [pkBase],0
- jne .done
+ jne .next
  invoke lstrlenA,pkValue2
  cmp eax,127
  ja .done
@@ -633,48 +585,56 @@ proc PkReadMmc uses ebx esi edi,root
 .componentsDone:
  cmp byte [pkBase],0
  je .done
- ; Reject custom launcher patches rather than silently dropping behavior.
+ cmp [pkLoaderKind],2
+ je .stripMmcLoader
+ cmp [pkLoaderKind],3
+ jne .checkPatches
+.stripMmcLoader:
+ stdcall PkStripForgePrefix,pkBase,pkLoader
+.checkPatches:
+ ; Only reject patches/ or jarmods/ if they actually contain files.
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,.patches
  test eax,eax
  jz .done
- stdcall PkHasPrefix,pkValue
+ stdcall PkHasFilePrefix,pkValue
  test eax,eax
  jnz .done
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,.jarmods
- stdcall PkHasPrefix,pkValue
+ stdcall PkHasFilePrefix,pkValue
  test eax,eax
  jnz .done
+ ; instance.cfg is optional (fall back to archive filename if missing).
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,pkInstanceCfg
  stdcall PkFindEntry,pkValue
  cmp eax,-1
- je .done
+ je .noCfg
  stdcall PkCaptureEntry,eax
  test eax,eax
- jz .done
+ jz .noCfg
  mov [cfg],eax
  stdcall PkReadCfg,eax
  test eax,eax
- jz .done
- ; Empty instances may omit both game-data directories.
+ jz .noCfg
+ jmp .chooseDataDir
+.noCfg:
+ stdcall PkFallbackArchiveName
+.chooseDataDir:
+ ; Prefer whichever of .minecraft/ or minecraft/ actually contains files.
  invoke lstrcpyA,pkOverrides,pkMinecraftDir
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,pkMinecraftDir
  stdcall ModAppend,pkValue,4096,.slash
- stdcall PkHasPrefix,pkValue
+ stdcall PkHasFilePrefix,pkValue
  mov ebx,eax
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,pkMinecraftAlt
  stdcall ModAppend,pkValue,4096,.slash
- stdcall PkHasPrefix,pkValue
+ stdcall PkHasFilePrefix,pkValue
  test ebx,ebx
- jz .alternate
- test eax,eax
- jnz .done
- jmp .accepted
-.alternate:
+ jnz .accepted
  test eax,eax
  jz .accepted
  invoke lstrcpyA,pkOverrides,pkMinecraftAlt
@@ -689,19 +649,23 @@ proc PkReadMmc uses ebx esi edi,root
 .slash db '/',0
 endp
 
-; Only selected Minecraft/loader components require an explicit version.
-; Dependency-only runtime records may carry cachedVersion with no version.
+; Prefer explicit version; fall back to cachedVersion (as Prism PackProfile does).
 proc PkMmcVersion,item
  stdcall JsonGet,[pkContext],[item],pkKeyVersion
  stdcall PkString,[pkContext],eax,pkValue2,2048
  test eax,eax
+ jnz .validate
+ stdcall JsonGet,[pkContext],[item],pkKeyCachedVersion
+ stdcall PkString,[pkContext],eax,pkValue2,2048
+ test eax,eax
  jz .done
+.validate:
  stdcall LoaderSafeId,pkValue2
 .done:
  ret
 endp
 
-; True when an indexed entry starts with an exact UTF-8 prefix.
+; True when any indexed entry starts with prefixA (case-insensitive).
 proc PkHasPrefix uses ebx esi edi,prefixA
  local prefix[512]:WORD,length:DWORD
  invoke MultiByteToWideChar,65001,8,[prefixA],-1,addr prefix,512
@@ -713,12 +677,41 @@ proc PkHasPrefix uses ebx esi edi,prefixA
 .loop:
  cmp ebx,[pkZipCount]
  jae .no
- imul esi,ebx,PK_ZSIZE
+ imul esi,ebx,PZ_REC_STRIDE
  add esi,pkZipRecords
- lea edi,[prefix]
- mov ecx,[length]
- repe cmpsw
- je .yes
+ stdcall PkWidePrefixI,dword [esi+PZ_REC_NAME],addr prefix,[length]
+ test eax,eax
+ jnz .yes
+ inc ebx
+ jmp .loop
+.yes:
+ mov eax,1
+ ret
+.no:
+ xor eax,eax
+ ret
+endp
+
+; True when any indexed FILE (non-directory) entry starts with prefixA.
+proc PkHasFilePrefix uses ebx esi edi,prefixA
+ local prefix[512]:WORD,length:DWORD
+ invoke MultiByteToWideChar,65001,8,[prefixA],-1,addr prefix,512
+ test eax,eax
+ jz .no
+ dec eax
+ mov [length],eax
+ xor ebx,ebx
+.loop:
+ cmp ebx,[pkZipCount]
+ jae .no
+ imul esi,ebx,PZ_REC_STRIDE
+ add esi,pkZipRecords
+ cmp dword [esi+PZ_REC_DIR],0
+ jne .next
+ stdcall PkWidePrefixI,dword [esi+PZ_REC_NAME],addr prefix,[length]
+ test eax,eax
+ jnz .yes
+.next:
  inc ebx
  jmp .loop
 .yes:
@@ -730,8 +723,14 @@ proc PkHasPrefix uses ebx esi edi,prefixA
 endp
 
 ; Validate every indexed data payload before downloading any game files.
+; Launcher-owned files (versions/, libraries/, assets/, launcher_profiles.json)
+; inside overrides/.minecraft are safely skipped during copy (as Prism does)
+; rather than aborting the entire modpack import.
 proc PkValidatePayload uses ebx esi edi,prefixA
  local prefix[512]:WORD,length:DWORD,index:DWORD,count:DWORD
+ mov eax,[prefixA]
+ cmp byte [eax],0
+ je .emptyOk
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,[prefixA]
  test eax,eax
@@ -747,24 +746,26 @@ proc PkValidatePayload uses ebx esi edi,prefixA
  mov eax,[index]
  cmp eax,[pkZipCount]
  jae .good
- imul ebx,eax,PK_ZSIZE
+ imul ebx,eax,PZ_REC_STRIDE
  add ebx,pkZipRecords
- cmp dword [ebx+1024],0
+ cmp dword [ebx+PZ_REC_DIR],0
  jne .next
- mov esi,ebx
- lea edi,[prefix]
- mov ecx,[length]
- repe cmpsw
- jne .next
+ stdcall PkWidePrefixI,dword [ebx+PZ_REC_NAME],addr prefix,[length]
+ test eax,eax
+ jz .next
+ mov esi,eax
  cmp word [esi],'/'
  jne .next
  add esi,2
  invoke WideCharToMultiByte,65001,0,esi,-1,pkValue,4096,0,0
  test eax,eax
  jz .bad
- stdcall PkPayloadSafe,pkValue
+ stdcall PkSafePath,pkValue,0
  test eax,eax
  jz .bad
+ stdcall PkIsOwnedPath,pkValue
+ test eax,eax
+ jnz .next
  inc [count]
 .next:
  inc [index]
@@ -772,6 +773,7 @@ proc PkValidatePayload uses ebx esi edi,prefixA
 .good:
  mov eax,[count]
  add [pkEmbeddedCount],eax
+.emptyOk:
  mov eax,1
  ret
 .bad:
@@ -779,16 +781,19 @@ proc PkValidatePayload uses ebx esi edi,prefixA
  ret
 endp
 
-; instance.cfg is read as data only. Launch hooks are rejected, never copied
-; into OFFSET settings. Qt's common plain UTF-8 name representation is kept.
+; instance.cfg is read as data only. Launch hooks (PreLaunchCommand, etc.) are
+; safely ignored and never copied into OFFSET settings. Handles overlong lines
+; (such as Prism multi-line notes=), INI sections, and quoted Qt strings.
 proc PkReadCfg uses ebx esi edi,text
  locals
   line rb 2048
   key rb 128
   value rb 2048
   haveName dd ?
+  inGeneral dd ?
  endl
  mov [haveName],0
+ mov [inGeneral],1
  invoke lstrcpyA,packInstalledName,pkMmcDefaultName
  mov esi,[text]
  cmp word [esi],0BBEFh
@@ -810,16 +815,39 @@ proc PkReadCfg uses ebx esi edi,text
  cmp al,13
  je .read
  cmp ebx,2046
- jae .bad
+ jae .drainLine
  stosb
  inc ebx
  jmp .read
+.drainLine:
+ ; Overlong line (e.g. notes=...): skip remainder safely instead of failing.
+ lodsb
+ test al,al
+ jz .drainEnd
+ cmp al,10
+ jne .drainLine
+ jmp .line
+.drainEnd:
+ dec esi
+ jmp .line
 .last:
  dec esi
 .parse:
  mov byte [edi],0
  push esi
  lea esi,[line]
+ ; Check INI section header [Section].
+ cmp byte [esi],'['
+ jne .parseKey
+ invoke lstrcmpiA,esi,pkCfgGeneral
+ test eax,eax
+ setz al
+ movzx eax,al
+ mov [inGeneral],eax
+ jmp .skip
+.parseKey:
+ cmp [inGeneral],0
+ je .skip
  lea edi,[key]
  xor ebx,ebx
 .key:
@@ -840,67 +868,36 @@ proc PkReadCfg uses ebx esi edi,text
  lea ebx,[key]
  invoke lstrcmpA,ebx,pkCfgName
  test eax,eax
- jz .name
- invoke lstrcmpA,ebx,pkCfgPre
- test eax,eax
- jz .command
- invoke lstrcmpA,ebx,pkCfgPost
- test eax,eax
- jz .command
- invoke lstrcmpA,ebx,pkCfgWrapper
- test eax,eax
  jnz .skip
-.command:
- cmp byte [edi],0
- jne .reject
- jmp .skip
-.name:
  cmp [haveName],0
- jne .reject
+ jne .skip
+ ; Strip surrounding Qt INI double quotes if present.
+ invoke lstrlenA,edi
+ cmp eax,2
+ jb .checkNameLen
+ cmp byte [edi],'"'
+ jne .checkNameLen
+ cmp byte [edi+eax-1],'"'
+ jne .checkNameLen
+ mov byte [edi+eax-1],0
+ inc edi
+.checkNameLen:
  invoke lstrlenA,edi
  test eax,eax
  jz .skip
  cmp eax,255
- ja .reject
+ jbe .validName
+ mov byte [edi+255],0
+.validName:
  invoke MultiByteToWideChar,65001,8,edi,-1,pkWide,512
  test eax,eax
- jz .reject
+ jz .skip
  invoke lstrcpyA,packInstalledName,edi
  mov [haveName],1
 .skip:
  pop esi
  jmp .line
-.reject:
- pop esi
-.bad:
- xor eax,eax
- ret
 .done:
- ; JSON-quote the bounded decoded UTF-8 name used by the complete marker.
- mov esi,packInstalledName
- mov edi,pkNameRaw
- mov al,'"'
- stosb
-.quote:
- lodsb
- test al,al
- jz .close
- cmp al,32
- jb .bad
- cmp al,'"'
- je .escape
- cmp al,92
- jne .copy
-.escape:
- mov byte [edi],92
- inc edi
-.copy:
- stosb
- jmp .quote
-.close:
- mov al,'"'
- stosb
- mov byte [edi],0
- mov eax,1
+ stdcall PkQuoteInstalledName
  ret
 endp

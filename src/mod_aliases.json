@@ -6,7 +6,9 @@
     "aliases": [
       "钠",
       "钠优化",
-      "Sodium"
+      "Sodium",
+      "na",
+      "nayouhua"
     ],
     "id": "AANobbMI"
   },
@@ -17,7 +19,8 @@
     "aliases": [
       "锂",
       "锂优化",
-      "Lithium"
+      "Lithium",
+      "liyouhua"
     ],
     "id": "gvQqBUqZ"
   },
@@ -40,7 +43,9 @@
       "Iris光影",
       "鸢尾",
       "虹膜",
-      "Iris"
+      "Iris",
+      "guangying",
+      "irisguangying"
     ],
     "id": "YL57xq9U"
   },
@@ -61,7 +66,9 @@
     "aliases": [
       "铁氧体磁芯",
       "铁氧体",
-      "FerriteCore"
+      "FerriteCore",
+      "tieyangti",
+      "tieyangticixin"
     ],
     "id": "uXXizFIs"
   },
@@ -72,7 +79,9 @@
     "aliases": [
       "现代化修复",
       "现代修复",
-      "ModernFix"
+      "ModernFix",
+      "xiandaihuaxiufu",
+      "xdhxf"
     ],
     "id": "nmDcB62a"
   },
@@ -83,7 +92,8 @@
     "aliases": [
       "立即优化",
       "即时优化",
-      "ImmediatelyFast"
+      "ImmediatelyFast",
+      "lijiyouhua"
     ],
     "id": "5ZwdcRci"
   },
@@ -94,7 +104,8 @@
     "aliases": [
       "实体渲染机制优化",
       "实体剔除",
-      "EntityCulling"
+      "EntityCulling",
+      "shititichu"
     ],
     "id": "NNAgCjsB"
   },
@@ -192,7 +203,9 @@
     "aliases": [
       "机械动力",
       "机械动力本体",
-      "Create"
+      "Create",
+      "jixiedongli",
+      "jxdl"
     ],
     "id": "LNytGWDc"
   },
@@ -266,7 +279,10 @@
       "JEI物品管理器",
       "JEI",
       "物品管理器",
-      "物品合成表"
+      "物品合成表",
+      "wupinguanliqi",
+      "hechengbiao",
+      "hc"
     ],
     "id": "u6dRKJwZ"
   },
@@ -298,7 +314,10 @@
     "aliases": [
       "玉",
       "玉信息显示",
-      "Jade"
+      "Jade",
+      "yu",
+      "gaoliangxianshi",
+      "fangkuaixinxi"
     ],
     "id": "nvQzSEkH"
   },
@@ -330,7 +349,9 @@
     "aliases": [
       "苹果皮",
       "饱食度显示",
-      "AppleSkin"
+      "AppleSkin",
+      "pingguopi",
+      "baoshidu"
     ],
     "id": "EsAfCjCV"
   },
@@ -363,7 +384,8 @@
     "aliases": [
       "Fabric前置",
       "Fabric接口",
-      "FabricAPI"
+      "FabricAPI",
+      "fabricqianzhiku"
     ],
     "id": "P7dR8mSH"
   },
@@ -481,7 +503,9 @@
       "应用能源",
       "应用能源2",
       "AE2",
-      "应用能源二"
+      "应用能源二",
+      "yingyongnengyuan",
+      "yyny"
     ],
     "id": "XxWD5pD3"
   },
@@ -493,7 +517,9 @@
       "通用机械",
       "通用机械本体",
       "Mekanism",
-      "MEK"
+      "MEK",
+      "tongyongjixie",
+      "tyjx"
     ],
     "id": "Ce6I4WUE"
   },
@@ -525,7 +551,9 @@
     "aliases": [
       "沉浸工程",
       "IE",
-      "ImmersiveEngineering"
+      "ImmersiveEngineering",
+      "chenjingongcheng",
+      "cjgc"
     ],
     "id": "tIm2nV03"
   },
@@ -537,7 +565,9 @@
       "精致存储",
       "精致储存",
       "RS",
-      "RefinedStorage"
+      "RefinedStorage",
+      "jingzhicunchu",
+      "jzcc"
     ],
     "id": "KDvYkUg3"
   },
@@ -558,7 +588,9 @@
     "query": "Botania",
     "aliases": [
       "植物魔法",
-      "Botania"
+      "Botania",
+      "zhiwumofa",
+      "zwmf"
     ],
     "id": "pfjLUfGv"
   },
@@ -568,7 +600,9 @@
     "query": "Ars Nouveau",
     "aliases": [
       "新生魔艺",
-      "ArsNouveau"
+      "ArsNouveau",
+      "xinshengmoyi",
+      "xsmy"
     ],
     "id": "TKB6INcv"
   },
@@ -588,7 +622,9 @@
     "query": "Blood Magic",
     "aliases": [
       "血魔法",
-      "BloodMagic"
+      "BloodMagic",
+      "xuemofa",
+      "xmf"
     ],
     "id": "PbNc6qBY"
   },
@@ -640,7 +676,10 @@
     "aliases": [
       "暮色森林",
       "暮色",
-      "TwilightForest"
+      "TwilightForest",
+      "musesenlin",
+      "mssl",
+      "muse"
     ]
   },
   {
@@ -651,7 +690,9 @@
       "天境",
       "以太",
       "以太天堂",
-      "Aether"
+      "Aether",
+      "tianjing",
+      "tiantang"
     ],
     "id": "YhmgMVyu"
   },
@@ -705,7 +746,8 @@
     "aliases": [
       "Alex的生物",
       "Alex生物",
-      "AlexsMobs"
+      "AlexsMobs",
+      "alexshengwu"
     ],
     "id": "2cMuAZAp"
   },
@@ -727,7 +769,10 @@
     "aliases": [
       "冰火传说",
       "冰与火之歌",
-      "IceAndFire"
+      "IceAndFire",
+      "bingyuhuo",
+      "binghuozhige",
+      "byh"
     ],
     "id": "LVnvHVBp"
   },
@@ -738,7 +783,9 @@
     "aliases": [
       "灾变",
       "L灾变",
-      "Cataclysm"
+      "Cataclysm",
+      "zaibian",
+      "zbboss"
     ],
     "id": "46KJle7n"
   },
@@ -770,7 +817,10 @@
     "aliases": [
       "方可梦",
       "宝可梦",
-      "Cobblemon"
+      "Cobblemon",
+      "baokemeng",
+      "bkm",
+      "fangyuanbaokemeng"
     ],
     "id": "MdwFAVRL"
   },
@@ -791,7 +841,9 @@
     "aliases": [
       "农夫乐事",
       "农夫",
-      "FarmersDelight"
+      "FarmersDelight",
+      "nongfuleshi",
+      "nfls"
     ],
     "id": "R2OftAxM"
   },
@@ -882,7 +934,8 @@
     "query": "Quark",
     "aliases": [
       "夸克",
-      "Quark"
+      "Quark",
+      "kuake"
     ],
     "id": "qnQsVE2z"
   },
@@ -975,7 +1028,8 @@
       "超多生物群系",
       "超多群系",
       "BOP",
-      "BiomesOPlenty"
+      "BiomesOPlenty",
+      "chaoduoshengwuqunxi"
     ],
     "id": "HXF82T3G"
   },
@@ -1103,7 +1157,9 @@
     "aliases": [
       "传送石碑",
       "传送石",
-      "Waystones"
+      "Waystones",
+      "chuansongshibei",
+      "cssb"
     ],
     "id": "LOpKHB2A"
   },
@@ -1115,7 +1171,10 @@
       "Xaero的小地图",
       "Xaero小地图",
       "赛罗小地图",
-      "小地图"
+      "小地图",
+      "xiaoditu",
+      "xdt",
+      "xaeroxiaoditu"
     ],
     "id": "1bokaNcj"
   },
@@ -1138,7 +1197,9 @@
     "aliases": [
       "旅行地图",
       "旅途地图",
-      "JourneyMap"
+      "JourneyMap",
+      "lvtuditu",
+      "ltdt"
     ],
     "id": "lfHFW1mp"
   },
@@ -1149,7 +1210,9 @@
     "aliases": [
       "投影",
       "投影模组",
-      "Litematica"
+      "Litematica",
+      "touying",
+      "qingsongtouying"
     ],
     "id": "bEpr0Arc"
   },
@@ -1203,7 +1266,10 @@
     "aliases": [
       "创世神",
       "世界编辑器",
-      "WorldEdit"
+      "WorldEdit",
+      "chuangshishen",
+      "css",
+      "wejianzhu"
     ],
     "id": "1u6JkXh5"
   },
@@ -1238,7 +1304,9 @@
       "远景",
       "远距离地形",
       "DistantHorizons",
-      "DH"
+      "DH",
+      "yuanshiju",
+      "dhshiju"
     ],
     "id": "uCdwusMi"
   },
@@ -1271,7 +1339,9 @@
     "aliases": [
       "动态光源",
       "Lamb动态光源",
-      "LambDynamicLights"
+      "LambDynamicLights",
+      "dongtaiguangyuan",
+      "dtgy"
     ],
     "id": "yBW8D80W"
   },
@@ -1387,7 +1457,9 @@
     "aliases": [
       "鼠标手势",
       "鼠标整理",
-      "MouseTweaks"
+      "MouseTweaks",
+      "shubiaoshoushi",
+      "sbss"
     ],
     "id": "aC3cM3Vq"
   },
@@ -1399,7 +1471,10 @@
       "一键背包整理",
       "背包整理",
       "IPN",
-      "InventoryProfilesNext"
+      "InventoryProfilesNext",
+      "yijianbeibaozhengli",
+      "beibaozhengli",
+      "bbzl"
     ],
     "id": "O7RBXm3n"
   },
@@ -1462,7 +1537,9 @@
     "aliases": [
       "简单语音聊天",
       "语音聊天",
-      "近距离语音"
+      "近距离语音",
+      "jiandanyuyin",
+      "yuyinliaotian"
     ],
     "id": "9eGKb6K1"
   },
@@ -1548,7 +1625,10 @@
     "aliases": [
       "地毯",
       "地毯模组",
-      "Carpet"
+      "Carpet",
+      "ditan",
+      "jiaren",
+      "ditanjiaren"
     ],
     "id": "TQTTVgYE"
   },
@@ -1611,7 +1691,10 @@
     "query": "Sophisticated Backpacks",
     "aliases": [
       "精妙背包",
-      "SophisticatedBackpacks"
+      "SophisticatedBackpacks",
+      "jingzhibeibao",
+      "jzbb",
+      "beibao"
     ],
     "id": "TyCTlI4b"
   },
@@ -1665,7 +1748,9 @@
     "aliases": [
       "储物抽屉",
       "抽屉",
-      "StorageDrawers"
+      "StorageDrawers",
+      "chouti",
+      "cunchuchouti"
     ],
     "id": "guitPqEi"
   },
@@ -1790,7 +1875,9 @@
     "aliases": [
       "FTB任务",
       "任务书",
-      "FTBQuests"
+      "FTBQuests",
+      "ftbrenwu",
+      "renwuxitong"
     ]
   },
   {
@@ -1852,7 +1939,9 @@
       "快速伐木",
       "一键砍树",
       "连锁砍树",
-      "FallingTree"
+      "FallingTree",
+      "yijiankanshu",
+      "kanshu"
     ],
     "id": "Fb4jn8m6"
   },
@@ -1925,5 +2014,1442 @@
       "CameraUtils"
     ],
     "id": "rrwQMaWQ"
+  },
+  {
+    "slug": "embeddium",
+    "name": "铷",
+    "query": "Embeddium",
+    "aliases": [
+      "铷",
+      "铷优化",
+      "Embeddium",
+      "ru"
+    ],
+    "id": "sk9rgfiA"
+  },
+  {
+    "slug": "oculus",
+    "name": "眼魔光影",
+    "query": "Oculus",
+    "aliases": [
+      "眼魔",
+      "眼魔光影",
+      "Oculus",
+      "yanmo"
+    ],
+    "id": "GchcoXML"
+  },
+  {
+    "slug": "reeses-sodium-options",
+    "name": "Reese 钠选项",
+    "query": "Reese Sodium Options",
+    "aliases": [
+      "Reese钠选项",
+      "钠选项",
+      "ReesesSodiumOptions",
+      "naxuanxiang"
+    ],
+    "id": "Bh37bMuy"
+  },
+  {
+    "slug": "sodium-extra",
+    "name": "钠扩展",
+    "query": "Sodium Extra",
+    "aliases": [
+      "钠扩展",
+      "钠额外选项",
+      "SodiumExtra",
+      "nakuozhan"
+    ],
+    "id": "PtjYWJkn"
+  },
+  {
+    "slug": "badoptimizations",
+    "name": "BadOptimizations 优化",
+    "query": "BadOptimizations",
+    "aliases": [
+      "BadOptimizations",
+      "不佳优化",
+      "bo优化"
+    ],
+    "id": "g96Z4WVZ"
+  },
+  {
+    "slug": "scalablelux",
+    "name": "ScalableLux 光照优化",
+    "query": "ScalableLux",
+    "aliases": [
+      "ScalableLux",
+      "可扩展光照",
+      "光照优化"
+    ],
+    "id": "Ps1zyz6x"
+  },
+  {
+    "slug": "nvidium",
+    "name": "Nvidium 显卡优化",
+    "query": "Nvidium",
+    "aliases": [
+      "Nvidium",
+      "N卡优化",
+      "英伟达优化"
+    ],
+    "id": "SfMw2IZN"
+  },
+  {
+    "slug": "sound-physics-remastered",
+    "name": "声音物理重制",
+    "query": "Sound Physics Remastered",
+    "aliases": [
+      "声音物理重制",
+      "声音物理",
+      "物理音效",
+      "SoundPhysics",
+      "shengyinwuli"
+    ],
+    "id": "qyVF9oeo"
+  },
+  {
+    "slug": "presence-footsteps",
+    "name": "真实脚步声",
+    "query": "Presence Footsteps",
+    "aliases": [
+      "真实脚步声",
+      "脚步声",
+      "PresenceFootsteps",
+      "jiaobusheng"
+    ],
+    "id": "rcTfTZr3"
+  },
+  {
+    "slug": "visuality",
+    "name": "视觉粒子效果",
+    "query": "Visuality",
+    "aliases": [
+      "视觉粒子效果",
+      "粒子特效",
+      "Visuality"
+    ],
+    "id": "rI0hvYcd"
+  },
+  {
+    "slug": "particular",
+    "name": "灵动粒子",
+    "query": "Particular",
+    "aliases": [
+      "灵动粒子",
+      "水花粒子",
+      "Particular"
+    ],
+    "id": "B1CcCd9h"
+  },
+  {
+    "slug": "fallingleaves",
+    "name": "落叶",
+    "query": "Falling Leaves",
+    "aliases": [
+      "落叶",
+      "树叶飘落",
+      "FallingLeaves",
+      "luoye"
+    ],
+    "id": "WhbRG4iK"
+  },
+  {
+    "slug": "subtle-effects",
+    "name": "细节特效",
+    "query": "Subtle Effects",
+    "aliases": [
+      "细节特效",
+      "微特效",
+      "SubtleEffects",
+      "xijietexiao"
+    ],
+    "id": "4q8UOK1d"
+  },
+  {
+    "slug": "wavey-capes",
+    "name": "波浪披风",
+    "query": "Wavey Capes",
+    "aliases": [
+      "波浪披风",
+      "物理披风",
+      "WaveyCapes",
+      "bolangpifeng"
+    ],
+    "id": "kYuIpRLv"
+  },
+  {
+    "slug": "capes",
+    "name": "披风显示",
+    "query": "Capes",
+    "aliases": [
+      "披风显示",
+      "披风",
+      "Capes",
+      "pifeng"
+    ],
+    "id": "89Wsn8GD"
+  },
+  {
+    "slug": "legendary-tooltips",
+    "name": "传奇提示框",
+    "query": "Legendary Tooltips",
+    "aliases": [
+      "传奇提示框",
+      "精美提示框",
+      "LegendaryTooltips",
+      "chuanqitishikuang"
+    ],
+    "id": "atHH8NyV"
+  },
+  {
+    "slug": "iceberg",
+    "name": "冰山前置库",
+    "query": "Iceberg",
+    "aliases": [
+      "冰山",
+      "冰山前置库",
+      "Iceberg"
+    ],
+    "id": "5faXoLqX"
+  },
+  {
+    "slug": "neat",
+    "name": "简洁血条",
+    "query": "Neat",
+    "aliases": [
+      "简洁血条",
+      "血条显示",
+      "头顶血条",
+      "Neat",
+      "xuetiao"
+    ],
+    "id": "Ins7SzzR"
+  },
+  {
+    "slug": "polymorph",
+    "name": "多态合成",
+    "query": "Polymorph",
+    "aliases": [
+      "多态合成",
+      "合成冲突解决",
+      "合成切换",
+      "Polymorph",
+      "duotaihecheng"
+    ],
+    "id": "tagwiZkJ"
+  },
+  {
+    "slug": "crafting-tweaks",
+    "name": "工作台调整",
+    "query": "Crafting Tweaks",
+    "aliases": [
+      "工作台调整",
+      "快捷合成",
+      "CraftingTweaks"
+    ],
+    "id": "DMu0oBKf"
+  },
+  {
+    "slug": "fastload",
+    "name": "快速加载",
+    "query": "Fastload",
+    "aliases": [
+      "快速加载",
+      "加载加速",
+      "Fastload",
+      "kuaisujiazai"
+    ],
+    "id": "kCpssoSb"
+  },
+  {
+    "slug": "lazydfu",
+    "name": "延迟 DFU",
+    "query": "LazyDFU",
+    "aliases": [
+      "延迟DFU",
+      "启动加速",
+      "LazyDFU"
+    ],
+    "id": "hvFnDODi"
+  },
+  {
+    "slug": "servercore",
+    "name": "服务端核心优化",
+    "query": "ServerCore",
+    "aliases": [
+      "服务端核心优化",
+      "服务端优化",
+      "ServerCore"
+    ],
+    "id": "4WWQxlQP"
+  },
+  {
+    "slug": "alternate-current",
+    "name": "替代电流红石优化",
+    "query": "Alternate Current",
+    "aliases": [
+      "替代电流",
+      "红石优化",
+      "AlternateCurrent",
+      "hongshiyouhua"
+    ],
+    "id": "r0v8vy1s"
+  },
+  {
+    "slug": "epic-fight",
+    "name": "史诗战斗",
+    "query": "Epic Fight",
+    "aliases": [
+      "史诗战斗",
+      "动作战斗",
+      "EpicFight",
+      "shishizhandou",
+      "sszd"
+    ],
+    "id": "vu3NZ5Ma"
+  },
+  {
+    "slug": "better-combat",
+    "name": "更好的战斗",
+    "query": "Better Combat",
+    "aliases": [
+      "更好的战斗",
+      "更好战斗",
+      "BetterCombat",
+      "genghaodezhandou",
+      "ghdzd"
+    ],
+    "id": "5sy6g3kz"
+  },
+  {
+    "slug": "combat-roll",
+    "name": "战斗翻滚",
+    "query": "Combat Roll",
+    "aliases": [
+      "战斗翻滚",
+      "翻滚",
+      "CombatRoll",
+      "fangun"
+    ],
+    "id": "wGKYL7st"
+  },
+  {
+    "slug": "timeless-and-classics-zero",
+    "name": "永恒枪械工坊 Zero",
+    "query": "Timeless and Classics Zero",
+    "aliases": [
+      "永恒枪械工坊",
+      "永恒枪械",
+      "TACZ",
+      "枪械模组",
+      "qiangxie",
+      "yhqx"
+    ],
+    "id": "SzzJttH8"
+  },
+  {
+    "slug": "slashblade-resharped",
+    "name": "拔刀剑重锻",
+    "query": "SlashBlade",
+    "aliases": [
+      "拔刀剑",
+      "拔刀剑重锻",
+      "拔刀",
+      "SlashBlade",
+      "badaojian",
+      "bdj"
+    ],
+    "id": "8T53F0sy"
+  },
+  {
+    "slug": "apotheosis",
+    "name": "神化",
+    "query": "Apotheosis",
+    "aliases": [
+      "神化",
+      "神化附魔",
+      "Apotheosis",
+      "shenhua"
+    ],
+    "id": "rqFWfVlz"
+  },
+  {
+    "slug": "mutant-monsters",
+    "name": "突变生物",
+    "query": "Mutant Monsters",
+    "aliases": [
+      "突变生物",
+      "突变怪物",
+      "MutantMonsters",
+      "tubianshengwu"
+    ],
+    "id": "derP0ten"
+  },
+  {
+    "slug": "bosses-of-mass-destruction",
+    "name": "大毁灭 Boss",
+    "query": "Bosses of Mass Destruction",
+    "aliases": [
+      "大毁灭Boss",
+      "毁灭Boss",
+      "BossesOfMassDestruction"
+    ],
+    "id": "du3UfiLL"
+  },
+  {
+    "slug": "aquamirae",
+    "name": "深海秘境",
+    "query": "Aquamirae",
+    "aliases": [
+      "深海秘境",
+      "冰海",
+      "Aquamirae",
+      "shenhaimijing"
+    ],
+    "id": "k23mNPhZ"
+  },
+  {
+    "slug": "simply-swords",
+    "name": "简单刀剑",
+    "query": "Simply Swords",
+    "aliases": [
+      "简单刀剑",
+      "更多剑",
+      "SimplySwords",
+      "jiandandaojian"
+    ],
+    "id": "bK3Ubu9p"
+  },
+  {
+    "slug": "spartan-weaponry",
+    "name": "斯巴达武器",
+    "query": "Spartan Weaponry",
+    "aliases": [
+      "斯巴达武器",
+      "冷兵器",
+      "SpartanWeaponry",
+      "sibadawuqi"
+    ],
+    "id": "icU5P2Mk"
+  },
+  {
+    "slug": "iron-furnaces",
+    "name": "铁熔炉",
+    "query": "Iron Furnaces",
+    "aliases": [
+      "铁熔炉",
+      "更多熔炉",
+      "IronFurnaces",
+      "tieronglu"
+    ],
+    "id": "yPlaLxD1"
+  },
+  {
+    "slug": "mystical-agriculture",
+    "name": "神秘农业",
+    "query": "Mystical Agriculture",
+    "aliases": [
+      "神秘农业",
+      "种矿",
+      "MysticalAgriculture",
+      "shenminongye",
+      "smny"
+    ],
+    "id": "C95ReXie"
+  },
+  {
+    "slug": "industrial-foregoing",
+    "name": "工业先锋",
+    "query": "Industrial Foregoing",
+    "aliases": [
+      "工业先锋",
+      "工业前锋",
+      "IndustrialForegoing",
+      "gongyexianfeng",
+      "gyxf"
+    ],
+    "id": "lWxpUd04"
+  },
+  {
+    "slug": "pipez",
+    "name": "简易管道",
+    "query": "Pipez",
+    "aliases": [
+      "简易管道",
+      "物流管道",
+      "Pipez",
+      "guandao"
+    ],
+    "id": "iRmWy6ga"
+  },
+  {
+    "slug": "enderio",
+    "name": "末影接口",
+    "query": "Ender IO",
+    "aliases": [
+      "末影接口",
+      "EnderIO",
+      "EIO",
+      "moyingjiekou"
+    ],
+    "id": "49ZofO4f"
+  },
+  {
+    "slug": "cc-tweaked",
+    "name": "电脑工艺",
+    "query": "CC Tweaked",
+    "aliases": [
+      "电脑工艺",
+      "计算工艺",
+      "CCTweaked",
+      "ComputerCraft",
+      "diannaogongyi"
+    ],
+    "id": "gu7yAYhd"
+  },
+  {
+    "slug": "tinkers-construct",
+    "name": "匠魂",
+    "query": "Tinkers Construct",
+    "aliases": [
+      "匠魂",
+      "匠魂3",
+      "TinkersConstruct",
+      "TConstruct",
+      "jianghun"
+    ],
+    "id": "rxIIYO6c"
+  },
+  {
+    "slug": "tetra",
+    "name": "四元工艺",
+    "query": "Tetra",
+    "aliases": [
+      "四元工艺",
+      "模块化工具",
+      "Tetra",
+      "siyuana"
+    ],
+    "id": "YP9DjOvN"
+  },
+  {
+    "slug": "silent-gear",
+    "name": "寂静装备",
+    "query": "Silent Gear",
+    "aliases": [
+      "寂静装备",
+      "无声装备",
+      "SilentGear",
+      "jijingzhuangbei"
+    ],
+    "id": "73mSSnCf"
+  },
+  {
+    "slug": "enigmatic-legacy",
+    "name": "神秘遗物",
+    "query": "Enigmatic Legacy",
+    "aliases": [
+      "神秘遗物",
+      "七咒之戒",
+      "EnigmaticLegacy",
+      "shenmiyiwu"
+    ],
+    "id": "IpUWAlqM"
+  },
+  {
+    "slug": "tough-as-nails",
+    "name": "意志坚定",
+    "query": "Tough As Nails",
+    "aliases": [
+      "意志坚定",
+      "体温口渴",
+      "ToughAsNails",
+      "yizhijianding",
+      "yzjd"
+    ],
+    "id": "ge1sOdFH"
+  },
+  {
+    "slug": "serene-seasons",
+    "name": "静谧四季",
+    "query": "Serene Seasons",
+    "aliases": [
+      "静谧四季",
+      "四季变化",
+      "季节模组",
+      "SereneSeasons",
+      "jingmisiji",
+      "siji"
+    ],
+    "id": "e0bNACJD"
+  },
+  {
+    "slug": "cold-sweat",
+    "name": "冷汗体温",
+    "query": "Cold Sweat",
+    "aliases": [
+      "冷汗",
+      "冷汗体温",
+      "体温模组",
+      "ColdSweat"
+    ],
+    "id": "uXhSmPjd"
+  },
+  {
+    "slug": "nethers-delight",
+    "name": "下界乐事",
+    "query": "Nether Delight",
+    "aliases": [
+      "下界乐事",
+      "地狱乐事",
+      "NethersDelight",
+      "xiajieleshi"
+    ],
+    "id": "Vv0RM7WN"
+  },
+  {
+    "slug": "ends-delight",
+    "name": "末地乐事",
+    "query": "End Delight",
+    "aliases": [
+      "末地乐事",
+      "EndsDelight",
+      "modileshi"
+    ],
+    "id": "yHN0njMr"
+  },
+  {
+    "slug": "oceans-delight",
+    "name": "海洋乐事",
+    "query": "Ocean Delight",
+    "aliases": [
+      "海洋乐事",
+      "OceansDelight",
+      "haiyangleshi"
+    ],
+    "id": "DGiq4ZSW"
+  },
+  {
+    "slug": "touhou-little-maid",
+    "name": "车万女仆",
+    "query": "Touhou Little Maid",
+    "aliases": [
+      "车万女仆",
+      "东方女仆",
+      "女仆模组",
+      "TouhouLittleMaid",
+      "chewannvpu",
+      "cwnp"
+    ],
+    "id": "R0bDWFAW"
+  },
+  {
+    "slug": "aquaculture",
+    "name": "水产养殖",
+    "query": "Aquaculture 2",
+    "aliases": [
+      "水产养殖",
+      "钓鱼模组",
+      "Aquaculture",
+      "shuichanyangzhi"
+    ],
+    "id": "Vl1uNAuy"
+  },
+  {
+    "slug": "tide",
+    "name": "潮汐钓鱼",
+    "query": "Tide",
+    "aliases": [
+      "潮汐钓鱼",
+      "潮汐",
+      "Tide"
+    ],
+    "id": "die1AF7i"
+  },
+  {
+    "slug": "towns-and-towers",
+    "name": "城镇与高塔",
+    "query": "Towns and Towers",
+    "aliases": [
+      "城镇与高塔",
+      "更多村庄",
+      "TownsAndTowers",
+      "chengzhenyugaota"
+    ],
+    "id": "DjLobEOy"
+  },
+  {
+    "slug": "when-dungeons-arise",
+    "name": "地牢浮现之时",
+    "query": "When Dungeons Arise",
+    "aliases": [
+      "地牢浮现之时",
+      "大型地牢",
+      "WhenDungeonsArise",
+      "dilaofuxian"
+    ],
+    "id": "8DfbfASn"
+  },
+  {
+    "slug": "structory",
+    "name": "精妙结构",
+    "query": "Structory",
+    "aliases": [
+      "精妙结构",
+      "更多结构",
+      "Structory"
+    ],
+    "id": "aKCwCJlY"
+  },
+  {
+    "slug": "yungs-better-nether-fortresses",
+    "name": "YUNG 更好的下界要塞",
+    "query": "YUNG Better Nether Fortresses",
+    "aliases": [
+      "更好的下界要塞",
+      "下界要塞重制",
+      "YUNGsBetterNetherFortresses"
+    ],
+    "id": "Z2mXHnxP"
+  },
+  {
+    "slug": "yungs-better-ocean-monuments",
+    "name": "YUNG 更好的海底神殿",
+    "query": "YUNG Better Ocean Monuments",
+    "aliases": [
+      "更好的海底神殿",
+      "海底神殿重制",
+      "YUNGsBetterOceanMonuments"
+    ],
+    "id": "3dT9sgt4"
+  },
+  {
+    "slug": "yungs-better-end-island",
+    "name": "YUNG 更好的末地岛",
+    "query": "YUNG Better End Island",
+    "aliases": [
+      "更好的末地岛",
+      "末地岛重制",
+      "YUNGsBetterEndIsland"
+    ],
+    "id": "2BwBOmBQ"
+  },
+  {
+    "slug": "yungs-better-desert-temples",
+    "name": "YUNG 更好的沙漠神殿",
+    "query": "YUNG Better Desert Temples",
+    "aliases": [
+      "更好的沙漠神殿",
+      "沙漠神殿重制",
+      "YUNGsBetterDesertTemples"
+    ],
+    "id": "XNlO7sBv"
+  },
+  {
+    "slug": "yungs-better-jungle-temples",
+    "name": "YUNG 更好的丛林神庙",
+    "query": "YUNG Better Jungle Temples",
+    "aliases": [
+      "更好的丛林神庙",
+      "丛林神庙重制",
+      "YUNGsBetterJungleTemples"
+    ],
+    "id": "z9Ve58Ih"
+  },
+  {
+    "slug": "yungs-better-witch-huts",
+    "name": "YUNG 更好的女巫小屋",
+    "query": "YUNG Better Witch Huts",
+    "aliases": [
+      "更好的女巫小屋",
+      "女巫小屋重制",
+      "YUNGsBetterWitchHuts"
+    ],
+    "id": "t5FRdP87"
+  },
+  {
+    "slug": "oh-the-biomes-weve-gone",
+    "name": "我们走过的生物群系",
+    "query": "Oh The Biomes Weve Gone",
+    "aliases": [
+      "我们走过的生物群系",
+      "BWG群系",
+      "OhTheBiomesWeveGone"
+    ],
+    "id": "NTi7d3Xc"
+  },
+  {
+    "slug": "geophilic",
+    "name": "原生地形美化",
+    "query": "Geophilic",
+    "aliases": [
+      "原生地形美化",
+      "地形美化",
+      "Geophilic"
+    ],
+    "id": "hl5OLM95"
+  },
+  {
+    "slug": "natures-spirit",
+    "name": "自然之灵",
+    "query": "Nature Spirit",
+    "aliases": [
+      "自然之灵",
+      "NaturesSpirit",
+      "ziranzhiling"
+    ],
+    "id": "WBvnqHfV"
+  },
+  {
+    "slug": "eternal-starlight",
+    "name": "永恒星光",
+    "query": "Eternal Starlight",
+    "aliases": [
+      "永恒星光",
+      "星光维度",
+      "EternalStarlight",
+      "yonghengxingguang"
+    ],
+    "id": "XvcfUGfB"
+  },
+  {
+    "slug": "mahou-tsukai",
+    "name": "魔法使",
+    "query": "Mahou Tsukai",
+    "aliases": [
+      "魔法使",
+      "魔术师",
+      "MahouTsukai",
+      "mofashi"
+    ],
+    "id": "7jOxn6qJ"
+  },
+  {
+    "slug": "malum",
+    "name": "罪恶魔法",
+    "query": "Malum",
+    "aliases": [
+      "罪恶魔法",
+      "魂灵魔法",
+      "Malum"
+    ],
+    "id": "jgzwYsAN"
+  },
+  {
+    "slug": "goety",
+    "name": "诡厄巫法",
+    "query": "Goety",
+    "aliases": [
+      "诡厄巫法",
+      "诡异巫法",
+      "Goety",
+      "guiewufa"
+    ],
+    "id": "4ZVIxU8x"
+  },
+  {
+    "slug": "vampirism",
+    "name": "吸血鬼",
+    "query": "Vampirism",
+    "aliases": [
+      "吸血鬼",
+      "成为吸血鬼",
+      "Vampirism",
+      "xixuegui"
+    ],
+    "id": "jVZ0F1wn"
+  },
+  {
+    "slug": "origins",
+    "name": "起源",
+    "query": "Origins",
+    "aliases": [
+      "起源",
+      "种族起源",
+      "Origins",
+      "qiyuan"
+    ],
+    "id": "3BeIrqZR"
+  },
+  {
+    "slug": "pehkui",
+    "name": "体型缩放",
+    "query": "Pehkui",
+    "aliases": [
+      "体型缩放",
+      "缩放前置",
+      "Pehkui",
+      "tixingsuofang"
+    ],
+    "id": "t5W7Jfwy"
+  },
+  {
+    "slug": "figura",
+    "name": "Figura 自定义模型",
+    "query": "Figura",
+    "aliases": [
+      "Figura",
+      "自定义模型"
+    ],
+    "id": "s9gIPDom"
+  },
+  {
+    "slug": "emotecraft",
+    "name": "动作表情",
+    "query": "Emotecraft",
+    "aliases": [
+      "动作表情",
+      "动作模组",
+      "人物动作",
+      "Emotecraft",
+      "dongzuo"
+    ],
+    "id": "pZ2wrerK"
+  },
+  {
+    "slug": "e4mc",
+    "name": "e4mc 局域网公网联机",
+    "query": "e4mc",
+    "aliases": [
+      "e4mc",
+      "公网联机",
+      "局域网联机",
+      "一键联机",
+      "lianji"
+    ],
+    "id": "qANg5Jrr"
+  },
+  {
+    "slug": "world-host",
+    "name": "World Host 好友联机",
+    "query": "World Host",
+    "aliases": [
+      "WorldHost",
+      "好友联机"
+    ],
+    "id": "2AIZDfYo"
+  },
+  {
+    "slug": "plasmo-voice",
+    "name": "Plasmo 语音聊天",
+    "query": "Plasmo Voice",
+    "aliases": [
+      "Plasmo语音",
+      "PlasmoVoice"
+    ],
+    "id": "1bZhdhsH"
+  },
+  {
+    "slug": "skinrestorer",
+    "name": "离线皮肤恢复",
+    "query": "SkinRestorer",
+    "aliases": [
+      "皮肤恢复",
+      "离线皮肤",
+      "SkinRestorer",
+      "pifuhuifu"
+    ],
+    "id": "ghrZDhGW"
+  },
+  {
+    "slug": "auth-me",
+    "name": "游戏内重新登录",
+    "query": "Auth Me",
+    "aliases": [
+      "重新登录",
+      "AuthMe"
+    ],
+    "id": "yjgIrBjZ"
+  },
+  {
+    "slug": "in-game-account-switcher",
+    "name": "游戏内切换账户",
+    "query": "In-Game Account Switcher",
+    "aliases": [
+      "切换账户",
+      "IAS",
+      "InGameAccountSwitcher"
+    ],
+    "id": "cudtvDnd"
+  },
+  {
+    "slug": "toms-storage",
+    "name": "汤姆的简易存储",
+    "query": "Tom Simple Storage",
+    "aliases": [
+      "汤姆的简易存储",
+      "汤姆存储",
+      "简易存储",
+      "TomsStorage",
+      "tangmucunchu"
+    ],
+    "id": "XZNI4Cpy"
+  },
+  {
+    "slug": "open-parties-and-claims",
+    "name": "开放领地与队伍",
+    "query": "Open Parties and Claims",
+    "aliases": [
+      "领地与队伍",
+      "领地模组",
+      "OpenPartiesAndClaims",
+      "lingdi"
+    ],
+    "id": "gF3BGWvG"
+  },
+  {
+    "slug": "axiom",
+    "name": "公理建筑工具",
+    "query": "Axiom",
+    "aliases": [
+      "公理建筑",
+      "建筑神器",
+      "Axiom",
+      "gongli"
+    ],
+    "id": "N6n5dqoA"
+  },
+  {
+    "slug": "tooltipfix",
+    "name": "提示框防溢出修复",
+    "query": "ToolTipFix",
+    "aliases": [
+      "提示框修复",
+      "ToolTipFix"
+    ],
+    "id": "2RKFTmiB"
+  },
+  {
+    "slug": "visual-workbench",
+    "name": "可视化工作台",
+    "query": "Visual Workbench",
+    "aliases": [
+      "可视化工作台",
+      "工作台物品显示",
+      "VisualWorkbench"
+    ],
+    "id": "kfqD1JRw"
+  },
+  {
+    "slug": "easy-anvils",
+    "name": "简易铁砧",
+    "query": "Easy Anvils",
+    "aliases": [
+      "简易铁砧",
+      "铁砧优化",
+      "EasyAnvils"
+    ],
+    "id": "OZBR5JT5"
+  },
+  {
+    "slug": "easy-magic",
+    "name": "简易附魔台",
+    "query": "Easy Magic",
+    "aliases": [
+      "简易附魔台",
+      "附魔台优化",
+      "EasyMagic"
+    ],
+    "id": "9hx3AbJM"
+  },
+  {
+    "slug": "trading-post",
+    "name": "村民交易站",
+    "query": "Trading Post",
+    "aliases": [
+      "交易站",
+      "村民交易站",
+      "TradingPost"
+    ],
+    "id": "8pcjMDgj"
+  },
+  {
+    "slug": "detail-armor-bar",
+    "name": "护甲条细节",
+    "query": "Detail Armor Bar",
+    "aliases": [
+      "护甲条细节",
+      "护甲显示",
+      "DetailArmorBar"
+    ],
+    "id": "hAt6ty93"
+  },
+  {
+    "slug": "language-reload",
+    "name": "快速切换语言",
+    "query": "Language Reload",
+    "aliases": [
+      "快速切换语言",
+      "语言重载",
+      "LanguageReload"
+    ],
+    "id": "uLbm7CG6"
+  },
+  {
+    "slug": "smooth-swapping",
+    "name": "平滑物品交换",
+    "query": "Smooth Swapping",
+    "aliases": [
+      "平滑物品交换",
+      "物品动画",
+      "SmoothSwapping"
+    ],
+    "id": "ydZic5r4"
+  },
+  {
+    "slug": "chest-tracker",
+    "name": "箱子物品追踪",
+    "query": "Chest Tracker",
+    "aliases": [
+      "箱子追踪",
+      "查找箱子物品",
+      "ChestTracker"
+    ],
+    "id": "ni4SrKmq"
+  },
+  {
+    "slug": "cit-resewn",
+    "name": "CIT 自定义物品材质",
+    "query": "CIT Resewn",
+    "aliases": [
+      "CIT重织",
+      "自定义物品材质",
+      "CITResewn"
+    ],
+    "id": "otVJckYQ"
+  },
+  {
+    "slug": "animatica",
+    "name": "动态纹理支持",
+    "query": "Animatica",
+    "aliases": [
+      "动态纹理",
+      "Animatica"
+    ],
+    "id": "PRN43VSY"
+  },
+  {
+    "slug": "no-chat-reports",
+    "name": "禁止聊天举报",
+    "query": "No Chat Reports",
+    "aliases": [
+      "禁止聊天举报",
+      "聊天举报禁用",
+      "NoChatReports"
+    ],
+    "id": "qQyHxfxd"
+  },
+  {
+    "slug": "modelfix",
+    "name": "模型间隙修复",
+    "query": "Model Gap Fix",
+    "aliases": [
+      "模型间隙修复",
+      "ModelGapFix"
+    ],
+    "id": "QdG47OkI"
+  },
+  {
+    "slug": "packet-fixer",
+    "name": "数据包修复",
+    "query": "Packet Fixer",
+    "aliases": [
+      "数据包修复",
+      "联机数据包修复",
+      "PacketFixer"
+    ],
+    "id": "c7m1mi73"
+  },
+  {
+    "slug": "ai-improvements",
+    "name": "生物 AI 优化",
+    "query": "AI Improvements",
+    "aliases": [
+      "AI优化",
+      "生物AI优化",
+      "AIImprovements"
+    ],
+    "id": "DSVgwcji"
+  },
+  {
+    "slug": "saturn",
+    "name": "土星内存优化",
+    "query": "Saturn",
+    "aliases": [
+      "土星",
+      "土星优化",
+      "Saturn"
+    ],
+    "id": "2eT495vq"
+  },
+  {
+    "slug": "canary",
+    "name": "金丝雀优化",
+    "query": "Canary",
+    "aliases": [
+      "金丝雀",
+      "金丝雀优化",
+      "Canary"
+    ],
+    "id": "qa2H4BS9"
+  },
+  {
+    "slug": "radium",
+    "name": "镭优化",
+    "query": "Radium Reforged",
+    "aliases": [
+      "镭",
+      "镭优化",
+      "Radium"
+    ],
+    "id": "2gvRmQXx"
+  },
+  {
+    "slug": "fabulously-optimized",
+    "name": "极佳优化整合包",
+    "query": "Fabulously Optimized",
+    "aliases": [
+      "极佳优化",
+      "极佳优化整合包",
+      "FO优化包",
+      "FabulouslyOptimized",
+      "jijiayouhua"
+    ],
+    "id": "1KVo5zza"
+  },
+  {
+    "slug": "additive",
+    "name": "Additive 优化整合包",
+    "query": "Additive",
+    "aliases": [
+      "Additive优化包",
+      "Additive"
+    ],
+    "id": "paoFU4Vl"
+  },
+  {
+    "slug": "adrenaline",
+    "name": "肾上腺素优化整合包",
+    "query": "Adrenaline",
+    "aliases": [
+      "肾上腺素",
+      "肾上腺素优化包",
+      "Adrenaline"
+    ],
+    "id": "BYN9yKrV"
+  },
+  {
+    "slug": "cobblemon-fabric",
+    "name": "方圆宝可梦整合包",
+    "query": "Cobblemon Official Modpack",
+    "aliases": [
+      "宝可梦整合包",
+      "方圆宝可梦整合包",
+      "CobblemonModpack"
+    ],
+    "id": "5FFgwNNP"
+  },
+  {
+    "slug": "vanilla-perfected",
+    "name": "完美原版整合包",
+    "query": "Vanilla Perfected",
+    "aliases": [
+      "完美原版",
+      "VanillaPerfected"
+    ],
+    "id": "1ocGzRHv"
+  },
+  {
+    "slug": "sop",
+    "name": "极简优化整合包",
+    "query": "Simply Optimized",
+    "aliases": [
+      "极简优化",
+      "SO优化包",
+      "SimplyOptimized",
+      "jijianyouhua"
+    ],
+    "id": "BYfVnHa7"
+  },
+  {
+    "slug": "the-undergarden",
+    "name": "深暗之园",
+    "query": "The Undergarden",
+    "aliases": [
+      "深暗之园",
+      "幽暗之园",
+      "Undergarden",
+      "shenanzhiyuan"
+    ],
+    "id": "Ejfl5qDL"
+  },
+  {
+    "slug": "enchantment-descriptions",
+    "name": "附魔描述",
+    "query": "Enchantment Descriptions",
+    "aliases": [
+      "附魔描述",
+      "附魔说明",
+      "EnchantmentDescriptions",
+      "fumomiaoshu"
+    ],
+    "id": "UVtY3ZAC"
+  },
+  {
+    "slug": "just-enough-effect-descriptions-jeed",
+    "name": "药水效果描述",
+    "query": "Just Enough Effect Descriptions",
+    "aliases": [
+      "状态效果描述",
+      "药水效果描述",
+      "JEED"
+    ],
+    "id": "EO27GKs1"
+  },
+  {
+    "slug": "pick-up-notifier",
+    "name": "拾取物品提示",
+    "query": "Pick Up Notifier",
+    "aliases": [
+      "拾取提示",
+      "拾取物品提示",
+      "PickUpNotifier"
+    ],
+    "id": "ZX66K16c"
+  },
+  {
+    "slug": "choice-theorems-overhauled-village",
+    "name": "村庄大修",
+    "query": "ChoiceTheorem Overhauled Village",
+    "aliases": [
+      "村庄大修",
+      "CTOV",
+      "cunzhuangdaxiu"
+    ]
+  },
+  {
+    "slug": "custom-player-models",
+    "name": "自定义玩家模型",
+    "query": "Customizable Player Models",
+    "aliases": [
+      "自定义玩家模型",
+      "CPM模型",
+      "CustomizablePlayerModels"
+    ],
+    "id": "h1E7sQNL"
+  },
+  {
+    "slug": "let-me-despawn",
+    "name": "生物刷消失优化",
+    "query": "Let Me Despawn",
+    "aliases": [
+      "刷消失优化",
+      "LetMeDespawn"
+    ]
+  },
+  {
+    "slug": "projecte-alias",
+    "name": "等价交换",
+    "query": "ProjectE",
+    "aliases": [
+      "等价交换",
+      "炼金术",
+      "ProjectE",
+      "dengjiajiaohuan",
+      "djjh"
+    ]
+  },
+  {
+    "slug": "flux-networks-alias",
+    "name": "通量网络",
+    "query": "Flux Networks",
+    "aliases": [
+      "通量网络",
+      "无线电力",
+      "FluxNetworks",
+      "tongliangwangluo"
+    ]
+  },
+  {
+    "slug": "prominence-alias",
+    "name": "卓越 2 RPG 整合包",
+    "query": "Prominence II",
+    "aliases": [
+      "卓越2",
+      "卓越整合包",
+      "Prominence"
+    ]
+  },
+  {
+    "slug": "bettermc-alias",
+    "name": "更好的 MC 整合包",
+    "query": "Better MC",
+    "aliases": [
+      "更好的MC",
+      "BetterMC",
+      "BMC"
+    ]
+  },
+  {
+    "slug": "dawncraft-alias",
+    "name": "黎明工艺整合包",
+    "query": "DawnCraft",
+    "aliases": [
+      "黎明工艺",
+      "DawnCraft"
+    ]
+  },
+  {
+    "slug": "rlcraft-alias",
+    "name": "真实工艺 RLCraft",
+    "query": "RLCraft",
+    "aliases": [
+      "真实工艺",
+      "RLCraft"
+    ]
+  },
+  {
+    "slug": "create-astral-alias",
+    "name": "星辰机械动力整合包",
+    "query": "Create Astral",
+    "aliases": [
+      "星辰机械动力",
+      "CreateAstral"
+    ]
+  },
+  {
+    "slug": "optifine-alt-alias",
+    "name": "高清修复替代优化",
+    "query": "Sodium",
+    "aliases": [
+      "高清修复",
+      "OptiFine",
+      "OF优化",
+      "gaoqingxiufu"
+    ]
+  },
+  {
+    "slug": "physics-alias",
+    "name": "真实物理模组",
+    "query": "Physics Mod",
+    "aliases": [
+      "物理模组",
+      "真实物理",
+      "PhysicsMod",
+      "wulimozu"
+    ]
+  },
+  {
+    "slug": "slash-vein-alias",
+    "name": "连锁挖矿",
+    "query": "FTB Ultimine",
+    "aliases": [
+      "一键挖矿",
+      "矿脉连锁",
+      "liansuowakuang",
+      "lswk"
+    ]
   }
 ]

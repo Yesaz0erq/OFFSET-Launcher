@@ -295,7 +295,6 @@ proc LaunchLogBegin uses ebx esi edi
  jne .done
  mov [llActive],1
  stdcall LlSecret,authToken,llSecrets,8192,0
- stdcall LlSecret,curseApiKey,llSecrets+8192,256,1
  invoke lstrcpyW,launchLogDataDirW,eRuntimeDirW
  invoke lstrlenW,eRuntimeDirW
  cmp eax,1800

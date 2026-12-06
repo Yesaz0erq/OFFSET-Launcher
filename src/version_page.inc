@@ -1,4 +1,5 @@
-; Installed-version workspace. Opening a page never selects or launches a game.
+; Unified Version Hub right inspector panel (x=498..1088, y=185..660).
+; Integrates Overview, Prism Game/Loader Version Switch, Local Mods (Update/Switch), and Settings.
 section '.vmpd' data readable writeable
 vmActive dd 0
 vmTab dd 0
@@ -25,13 +26,13 @@ section '.vmpc' code readable executable
  nop
 
 proc CreateVersionPageControls
- stdcall NewControl,editClass,ES_AUTOHSCROLL,601,452,206,598,24
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,601,622,252,434,24
  mov [hVmName],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,36,0
- stdcall NewControl,editClass,ES_AUTOHSCROLL,602,452,276,598,24
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,602,622,306,270,24
  mov [hVmJava],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,1000,0
- stdcall NewControl,editClass,ES_NUMBER+ES_AUTOHSCROLL,603,452,386,176,24
+ stdcall NewControl,editClass,ES_NUMBER+ES_AUTOHSCROLL,603,622,382,140,24
  mov [hVmMemory],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,10,0
  stdcall CreateVmModsControls
@@ -86,7 +87,8 @@ proc VersionPageUpdateContext
  ret
 endp
 
-proc VersionPageOpen,rootW,idA
+; Load one version into the integrated Version Hub inspector without switching tabs away.
+proc VersionHubSelect,rootW,idA
  cmp [busy],0
  jne .bad
  stdcall VsLoad,[rootW],[idA]
@@ -95,7 +97,27 @@ proc VersionPageOpen,rootW,idA
  stdcall VersionPageUpdateContext
  stdcall VersionPageFillControls
  mov [vmActive],1
+ mov [vmModsSwitchMode],0
+ stdcall ModUpdateReset
+ stdcall ModSwitchReset
+ mov eax,1
+ ret
+.unavailable:
+ mov [vmActive],0
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Jump directly to the unified Version Hub with [idA] selected (e.g. from Home "Manage").
+proc VersionPageOpen,rootW,idA
+ cmp [busy],0
+ jne .bad
+ stdcall VersionHubSelect,[rootW],[idA]
+ test eax,eax
+ jz .unavailable
  mov [vmTab],0
+ mov [versionTab],0
  mov [currentPage],1
  stdcall StartTransition
  stdcall SyncPage
@@ -103,7 +125,8 @@ proc VersionPageOpen,rootW,idA
  ret
 .unavailable:
  mov [vmActive],0
- mov [versionTab],1
+ mov [versionTab],0
+ mov [currentPage],1
  stdcall VersionStatusW,sVmUnavailable
  stdcall SyncPage
 .bad:
@@ -115,7 +138,12 @@ proc OpenInstalledVersionPage
  stdcall VersionInstalledTarget
  test eax,eax
  jz .done
- stdcall VersionPageOpen,gameDir,vUiTarget
+ stdcall VersionHubSelect,gameDir,vUiTarget
+ test eax,eax
+ jz .done
+ stdcall HideVersionPageControls
+ stdcall ShowVersionPageControls
+ invoke InvalidateRect,[hWnd],0,0
 .done:
  ret
 endp
@@ -143,12 +171,14 @@ proc ShowVersionPageControls
  cmp [vmActive],0
  je .done
  cmp [vmTab],1
- je .settings
+ je .loader
  cmp [vmTab],2
  je .mods
- if defined OFFSET_LOADER_CHANGE
  cmp [vmTab],3
- jne .done
+ je .settings
+ ret
+.loader:
+ if defined OFFSET_LOADER_CHANGE
  stdcall VmLoaderShow
  end if
  ret
@@ -181,6 +211,11 @@ proc VersionPageSave uses ebx esi edi
   parsed dd ?
  endl
  invoke GetWindowTextW,[hVmMemory],vmMemoryText,16
+ cmp word [vmMemoryText],0
+ jne .parseMem
+ xor eax,eax
+ jmp .memory
+.parseMem:
  stdcall MemoryParseW,vmMemoryText
  test eax,eax
  jnz .nonzero
@@ -249,15 +284,14 @@ proc VersionPageOpenFolder uses ebx,pathKind
  jb .ensure
  invoke lstrcatW,vmTextW,dword [vmFolderSuffixes+ebx*4]
 .ensure:
+ stdcall VsDirectoryChain,vmTextW,1
+ test eax,eax
+ jz .unavailable
  stdcall EnsureDirectory,vmTextW
  test eax,eax
  jz .unavailable
- invoke GetFileAttributesW,vmTextW
- cmp eax,-1
- je .unavailable
- test eax,400h
- jnz .unavailable
- test eax,FILE_ATTRIBUTE_DIRECTORY
+ stdcall VsDirectoryChain,vmTextW,0
+ test eax,eax
  jz .unavailable
  invoke ShellExecuteW,[hWnd],openVerb,vmTextW,0,0,SW_SHOWNORMAL
  ret
@@ -270,23 +304,28 @@ endp
 proc VersionPageCommand,wparam
  cmp [currentPage],1
  jne .done
+ cmp [versionTab],0
+ jne .done
  cmp [busy],0
  jne .done
  mov eax,[wparam]
  mov edx,eax
  shr edx,16
  and eax,0FFFFh
- cmp [vmActive],0
- jne .mods
  cmp eax,306
- jne .done
+ jne .rightControls
+ cmp edx,LBN_SELCHANGE
+ je .selInstalled
  cmp edx,LBN_DBLCLK
  jne .done
+.selInstalled:
  stdcall OpenInstalledVersionPage
  ret
-.mods:
+.rightControls:
+ cmp [vmActive],0
+ je .done
  if defined OFFSET_LOADER_CHANGE
- cmp [vmTab],3
+ cmp [vmTab],1
  jne @f
  stdcall VmLoaderCommand,[wparam]
  ret
@@ -300,256 +339,329 @@ proc VersionPageCommand,wparam
 endp
 
 proc PaintVersionPage uses ebx,dc
- stdcall PageHeader,vmEyebrow,vmTitleW,2
+ cmp [vmActive],0
+ je .emptyState
+ ; Sub-tab segmented bar inside right workspace (x=498, y=185, w=590, h=38, 4 tabs, slot 13)
  mov [segLabels],sVmOverview
- mov [segLabels+4],sVmSettings
+ mov [segLabels+4],sLcTab
  mov [segLabels+8],sVmMods
- if defined OFFSET_LOADER_CHANGE
- mov [segLabels+12],sLcTab
- stdcall Segmented,252,124,600,42,4,2,segLabels,[vmTab],[fBody]
- else
- stdcall Segmented,252,124,450,42,3,2,segLabels,[vmTab],[fBody]
- end if
- mov eax,sVmBack
- cmp [busy],0
- je @f
- mov eax,sModCancel
-@@:
- stdcall Button,[dc],eax,916,124,172,42,0
- if defined OFFSET_LOADER_CHANGE
- cmp [vmTab],3
- jne @f
- stdcall VmLoaderPaint,[dc]
- ret
-@@:
- end if
+ mov [segLabels+12],sVmSettings
+ stdcall Segmented,498,185,590,38,4,13,segLabels,[vmTab],[fSmall]
  cmp [vmTab],1
- je .settings
+ je .loader
  cmp [vmTab],2
- jne .overview
+ je .mods
+ cmp [vmTab],3
+ je .settings
+ jmp .overview
+.emptyState:
+ stdcall Card,498,185,590,476,18
+ stdcall CornerTicks,498,185,590,476,[themeCrossARGB]
+ stdcall TextDraw,sVmNoInstalled,538,340,510,56,[fMedium],T_MUTED,DT_CENTER+DT_WORDBREAK,0
+ stdcall Button,[dc],sVmDownloadNew,673,420,240,44,1
+ ret
+.loader:
+ if defined OFFSET_LOADER_CHANGE
+ stdcall VmLoaderPaint,[dc]
+ end if
+ ret
+.mods:
  stdcall VmModsPaint,[dc]
  ret
 .overview:
- stdcall Card,252,185,836,170,18
- stdcall Text,[dc],sVmBase,280,202,154,26,[fSmall],C_MUTED
- stdcall Text,[dc],vmBaseW,440,201,620,28,[fMedium],C_INK
- stdcall Text,[dc],sVmLoader,280,244,154,26,[fSmall],C_MUTED
+ ; Info Card (498, 232, 590, 148)
+ stdcall Card,498,232,590,148,14
+ stdcall Text,[dc],vmTitleW,518,242,550,28,[fTitle],C_INK
+ stdcall Text,[dc],sVmBase,518,278,86,22,[fSmall],C_MUTED
+ stdcall Text,[dc],vmBaseW,606,278,150,22,[fBodyStrong],C_INK
+ stdcall Text,[dc],sVmLoader,766,278,70,22,[fSmall],C_MUTED
  mov eax,[vsLoaderKind]
  cmp eax,4
  jbe @f
  xor eax,eax
 @@:
- stdcall Text,[dc],dword [vUiNames+eax*4],440,243,620,28,[fMedium],C_INK
- stdcall Text,[dc],sVmDataDir,280,286,154,26,[fSmall],C_MUTED
- stdcall TextDraw,vmDataDirW,440,286,620,26,[fSmall],C_INK,DT_LEFT+DT_PATH_ELLIPSIS,0
- stdcall Card,252,372,490,230,18
- stdcall Text,[dc],sVmJava,280,390,430,24,[fSmall],C_MUTED
- mov eax,vsJavaW
- cmp word [vsJavaW],0
- jne @f
- mov eax,javaPath
-@@:
- stdcall TextDraw,eax,280,422,430,42,[fBody],C_INK,DT_LEFT+DT_PATH_ELLIPSIS,0
- stdcall Text,[dc],sVmMemory,280,477,430,26,[fSmall],C_MUTED
+ stdcall Text,[dc],dword [vUiNames+eax*4],840,278,228,22,[fBodyStrong],C_INK
+ stdcall Text,[dc],sVmDataDir,518,308,86,22,[fSmall],C_MUTED
+ stdcall TextDraw,vmDataDirW,606,308,462,22,[fMonoSmall],T_SECOND,DT_LEFT+DT_PATH_ELLIPSIS,0
+ stdcall Text,[dc],sVmMemory,518,338,86,22,[fSmall],C_MUTED
  mov eax,[vsMemory]
  test eax,eax
  jnz @f
  mov eax,[memoryMb]
 @@:
  cinvoke wsprintfW,vmTextW,fmtRam,eax
- stdcall Text,[dc],vmTextW,280,510,430,30,[fMedium],C_INK
- stdcall Button,[dc],sVTrash,280,552,200,40,0
- stdcall Card,762,372,326,230,18
- stdcall Button,[dc],sLaunch,786,390,278,44,1
- stdcall Button,[dc],sVmUse,786,450,278,40,0
- stdcall Button,[dc],sVmRepair,786,502,278,40,0
- stdcall Button,[dc],sPackExportTab,786,552,278,40,0
- stdcall Button,[dc],sVmDataDir,252,620,128,40,0
- stdcall Button,[dc],sVmVersionDir,392,620,128,40,0
- stdcall Button,[dc],sVmModsDir,532,620,128,40,0
- stdcall Button,[dc],sVmSaves,672,620,128,40,0
- stdcall Button,[dc],sVmLogs,812,620,128,40,0
- stdcall Button,[dc],sVmResources,952,620,136,40,0
- jmp .footer
+ stdcall Text,[dc],vmTextW,606,338,112,22,[fBodyStrong],C_INK
+ mov eax,vsJavaW
+ cmp word [vsJavaW],0
+ jne @f
+ mov eax,javaPath
+@@:
+ stdcall TextDraw,eax,726,338,342,22,[fMonoSmall],T_MUTED,DT_LEFT+DT_PATH_ELLIPSIS,0
+ ; Actions Card (498, 392, 590, 114)
+ stdcall Card,498,392,590,114,14
+ stdcall Button,[dc],sLaunch,518,406,178,40,1
+ stdcall Button,[dc],sVmRepair,706,406,176,40,0
+ stdcall Button,[dc],sPackExportTab,892,406,176,40,0
+ stdcall Button,[dc],sLcTab,518,456,178,36,0
+ stdcall Button,[dc],sVmMods,706,456,176,36,0
+ stdcall Button,[dc],sVmSettings,892,456,176,36,0
+ ; Quick Folders Card (498, 518, 590, 142)
+ stdcall Card,498,518,590,142,14
+ stdcall Text,[dc],sVmFolders,518,528,300,22,[fSmall],C_MUTED
+ stdcall Button,[dc],sVmDataDir,518,556,178,38,0
+ stdcall Button,[dc],sVmVersionDir,706,556,176,38,0
+ stdcall Button,[dc],sVmModsDir,892,556,176,38,0
+ stdcall Button,[dc],sVmSaves,518,606,178,38,0
+ stdcall Button,[dc],sVmLogs,706,606,176,38,0
+ stdcall Button,[dc],sVmResources,892,606,176,38,0
+ ret
 .settings:
- stdcall Card,252,185,836,428,18
- stdcall Text,[dc],sVmName,280,206,154,26,[fSmall],C_MUTED
- stdcall Field,440,200,624,38,[hVmName]
- stdcall Text,[dc],sVmJava,280,276,154,26,[fSmall],C_MUTED
- stdcall Field,440,270,624,38,[hVmJava]
- stdcall Text,[dc],sVmInherit,440,315,624,24,[fSmall],C_MUTED
- stdcall Text,[dc],sVmMemory,280,350,760,26,[fSmall],C_MUTED
- stdcall Field,440,380,200,38,[hVmMemory]
+ stdcall Card,498,232,590,372,14
+ stdcall Text,[dc],sVmName,518,252,90,24,[fSmall],C_MUTED
+ stdcall Field,612,246,454,36,[hVmName]
+ stdcall Text,[dc],sVmJava,518,306,90,24,[fSmall],C_MUTED
+ stdcall Field,612,300,290,36,[hVmJava]
+ stdcall Button,[dc],sJavaDetect,910,300,74,36,0
+ stdcall Button,[dc],sBrowse,992,300,74,36,0
+ stdcall Text,[dc],sVmInherit,612,342,454,22,[fSmall],C_MUTED
+ stdcall Text,[dc],sVmMemory,518,382,90,24,[fSmall],C_MUTED
+ stdcall Field,612,376,160,36,[hVmMemory]
  cinvoke wsprintfW,vmTextW,sVmMemoryRange,[memoryLimitMb]
- stdcall Text,[dc],vmTextW,660,386,400,26,[fSmall],C_MUTED
- stdcall Text,[dc],sVmIsolation,280,450,154,26,[fSmall],C_MUTED
+ stdcall Text,[dc],vmTextW,784,382,282,24,[fSmall],C_MUTED
+ stdcall Text,[dc],sVmIsolation,518,438,90,24,[fSmall],C_MUTED
  xor eax,eax
  cmp [vmDraftIsolate],0
  setz al
- stdcall Button,[dc],sVmShared,440,440,140,42,eax
+ stdcall Button,[dc],sVmShared,612,432,140,38,eax
  xor eax,eax
  cmp [vmDraftIsolate],1
  setz al
- stdcall Button,[dc],sVmIsolated,598,440,140,42,eax
- stdcall Text,[dc],sVmIsolationNote,280,510,760,42,[fSmall],C_MUTED
- stdcall Button,[dc],sVmSave,252,620,200,42,1
-.footer:
- stdcall StatusLine,254,676,830,32
- stdcall BusyBar,254,664,834
+ stdcall Button,[dc],sVmIsolated,764,432,140,38,eax
+ stdcall TextDraw,sVmIsolationNote,518,484,548,60,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
+ stdcall Button,[dc],sVmSave,498,616,200,42,1
  ret
 endp
 
 proc ClickVersionPage uses ebx,x,y
- cmp [y],124
+ cmp [vmActive],0
+ je .emptyClick
+ ; Sub-tab clicks (x=498..1088, y=185..223) remain usable while loading.
+ cmp [y],185
  jb .done
- cmp [y],166
+ cmp [y],223
  ja .body
- cmp [x],916
- jb .tabs
+ cmp [x],498
+ jb .done
  cmp [x],1088
+ jae .done
+ mov eax,[x]
+ sub eax,498
+ imul eax,4
+ xor edx,edx
+ mov ecx,590
+ div ecx
+ cmp eax,3
  ja .done
- cmp [busy],0
- jne .cancel
- mov [vmActive],0
+ cmp eax,[vmTab]
+ je .done
+ mov [vmTab],eax
+ stdcall HideVersionPageControls
+ stdcall ShowVersionPageControls
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+.emptyClick:
+ cmp [y],420
+ jb .done
+ cmp [y],464
+ ja .done
+ cmp [x],673
+ jb .done
+ cmp [x],913
+ ja .done
  mov [versionTab],1
  stdcall StartTransition
  stdcall SyncPage
  ret
-.cancel:
- mov [engineCancel],1
- mov [modCancel],1
- ret
-.tabs:
- cmp [busy],0
- jne .done
- cmp [x],252
- jb .done
- if defined OFFSET_LOADER_CHANGE
- cmp [x],852
- else
- cmp [x],702
- end if
- jae .done
- mov eax,[x]
- sub eax,252
- xor edx,edx
- mov ecx,150
- div ecx
- cmp eax,[vmTab]
- je .done
- mov [vmTab],eax
- stdcall StartTransition
- stdcall SyncPage
- ret
 .body:
+ cmp [vmTab],2
+ je .modsClick
+ cmp [vmTab],0
+ je .overviewBody
  cmp [busy],0
  jne .done
  if defined OFFSET_LOADER_CHANGE
- cmp [vmTab],3
+ cmp [vmTab],1
  jne @f
  stdcall VmLoaderClick,[x],[y]
  ret
 @@:
  end if
- cmp [vmTab],2
- jne .notMods
- stdcall VmModsClick,[x],[y]
- ret
-.notMods:
- cmp [vmTab],1
+ cmp [vmTab],3
  je .settings
- cmp [y],620
- jb .overviewActions
- cmp [y],660
- ja .done
- cmp [x],252
+ jmp .done
+.overviewBody:
+ ; Overview clicks: Actions card (y=406..492) & Quick Folders (y=556..644).
+ ; Quick sub-tab navigation and folder shortcuts remain available while loading.
+ cmp [y],406
  jb .done
- cmp [x],1088
+ cmp [y],446
+ jbe .primaryRow
+ cmp [y],456
+ jb .done
+ cmp [y],492
+ jbe .quickTabs
+ cmp [busy],0
+ je .ovFolders
+ cmp [workerCallback],VmLoaderWorker
+ je .done
+.ovFolders:
+ cmp [y],556
+ jb .done
+ cmp [y],594
+ jbe .folderRow1
+ cmp [y],606
+ jb .done
+ cmp [y],644
  ja .done
- mov eax,[x]
- sub eax,252
- xor edx,edx
- mov ecx,140
- div ecx
- cmp eax,5
- je .folderCall
- cmp edx,128
- jae .done
-.folderCall:
- stdcall VersionPageOpenFolder,eax
+ ; Folder row 2: Saves(3), Logs(4), ResourcePacks(5)
+ cmp [x],518
+ jb .done
+ cmp [x],696
+ jbe .openSaves
+ cmp [x],706
+ jb .done
+ cmp [x],882
+ jbe .openLogs
+ cmp [x],892
+ jb .done
+ cmp [x],1068
+ ja .done
+ stdcall VersionPageOpenFolder,5
  ret
-.overviewActions:
- cmp [x],280
- jb .done
- cmp [x],480
- ja .launchActions
- cmp [y],552
- jb .done
- cmp [y],592
- ja .done
- invoke MultiByteToWideChar,65001,8,vmIdA,-1,vmTextW,128
- test eax,eax
- jz .done
- stdcall VersionRequestRemoval,vmRootW,vmTextW
+.openSaves:
+ stdcall VersionPageOpenFolder,3
  ret
-.launchActions:
- cmp [x],786
+.openLogs:
+ stdcall VersionPageOpenFolder,4
+ ret
+.folderRow1:
+ ; Folder row 1: Data(0), Version(1), Mods(2)
+ cmp [x],518
  jb .done
- cmp [x],1064
+ cmp [x],696
+ jbe .openData
+ cmp [x],706
+ jb .done
+ cmp [x],882
+ jbe .openVerDir
+ cmp [x],892
+ jb .done
+ cmp [x],1068
  ja .done
- cmp [y],390
+ stdcall VersionPageOpenFolder,2
+ ret
+.openData:
+ stdcall VersionPageOpenFolder,0
+ ret
+.openVerDir:
+ stdcall VersionPageOpenFolder,1
+ ret
+.primaryRow:
+ cmp [busy],0
+ jne .done
+ cmp [x],518
  jb .done
- cmp [y],434
+ cmp [x],696
  jbe .launch
- cmp [y],450
+ cmp [x],706
  jb .done
- cmp [y],490
- jbe .use
- cmp [y],502
- jb .done
- cmp [y],542
+ cmp [x],882
  jbe .repair
- cmp [y],552
+ cmp [x],892
  jb .done
- cmp [y],592
+ cmp [x],1068
  ja .done
  stdcall PackExportUiOpen,vmRootW,vmIdA
- ret
-.repair:
- stdcall VersionPageRepair
  ret
 .launch:
  stdcall VersionPageLaunch
  ret
-.use:
- stdcall VersionPageUse
+.repair:
+ stdcall VersionPageRepair
+ ret
+.quickTabs:
+ cmp [x],518
+ jb .done
+ cmp [x],696
+ jbe .goLoader
+ cmp [x],706
+ jb .done
+ cmp [x],882
+ jbe .goMods
+ cmp [x],892
+ jb .done
+ cmp [x],1068
+ ja .done
+ mov [vmTab],3
+ jmp .switchSub
+.goLoader:
+ mov [vmTab],1
+ jmp .switchSub
+.goMods:
+ mov [vmTab],2
+.switchSub:
+ stdcall HideVersionPageControls
+ stdcall ShowVersionPageControls
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+.modsClick:
+ stdcall VmModsClick,[x],[y]
  ret
 .settings:
- cmp [y],440
- jb .save
- cmp [y],482
- ja .save
- cmp [x],440
+ ; Java Detect (910..984, 300..336) / Browse (992..1066, 300..336)
+ cmp [y],300
  jb .done
- cmp [x],580
+ cmp [y],336
+ ja .isoCheck
+ cmp [x],910
+ jb .done
+ cmp [x],984
+ jbe .vmJavaDetect
+ cmp [x],992
+ jb .done
+ cmp [x],1066
+ ja .done
+ stdcall BrowseJavaTo,[hVmJava]
+ ret
+.vmJavaDetect:
+ stdcall JavaDetectTo,[hVmJava],984,340
+ ret
+.isoCheck:
+ cmp [y],432
+ jb .saveCheck
+ cmp [y],470
+ ja .saveCheck
+ cmp [x],612
+ jb .done
+ cmp [x],752
  jbe .shared
- cmp [x],598
+ cmp [x],764
  jb .done
- cmp [x],738
+ cmp [x],904
  ja .done
  mov [vmDraftIsolate],1
  jmp .redraw
 .shared:
  mov [vmDraftIsolate],0
  jmp .redraw
-.save:
- cmp [y],620
+.saveCheck:
+ cmp [y],616
  jb .done
- cmp [y],662
+ cmp [y],658
  ja .done
- cmp [x],252
+ cmp [x],498
  jb .done
- cmp [x],452
+ cmp [x],698
  ja .done
  stdcall VersionPageSave
  ret

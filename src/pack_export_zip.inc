@@ -1,5 +1,5 @@
 ; Original bounded ZIP/store writer. Caller owns the CREATE_NEW temporary path.
-EZ_MAX = PK_ZMAX
+EZ_MAX = 16384
 EZ_REC = 1552
 EZ_NAME = 16
 EZ_WNAME = 528
@@ -101,6 +101,10 @@ proc EzWrite uses ebx esi edi,data,bytes
  jne .bad
  if defined engineCancel
  cmp [engineCancel],0
+ jne .bad
+ end if
+ if defined modCancel
+ cmp [modCancel],0
  jne .bad
  end if
  if defined modCancel
@@ -303,6 +307,10 @@ proc ExZipAddFile uses ebx esi edi,nameA,sourceW
  je .rewind
  if defined engineCancel
  cmp [engineCancel],0
+ jne .bad
+ end if
+ if defined modCancel
+ cmp [modCancel],0
  jne .bad
  end if
  mov ebx,[remaining]

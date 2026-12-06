@@ -39,9 +39,13 @@ proc RefreshHomeVersionSettings
  mov eax,[memoryMb]
  mov [homeVersionMemory],eax
  invoke lstrcpyW,homeVersionJavaW,javaPath
+ stdcall VsRead,gameDir,selectedVersion,homeVersionRecord,1
+ test eax,eax
+ jnz .loaded
  stdcall VsRead,gameDir,selectedVersion,homeVersionRecord,0
  test eax,eax
  jz .done
+.loaded:
  mov eax,dword [homeVersionRecord+VS_MEMORY]
  test eax,eax
  jz .java

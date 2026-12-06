@@ -18,6 +18,9 @@ peUiServers dd 0
 peUiFiles dd 0
 peUiBytes dd 0
 peUiExported dd 0
+peUiListTop dd 0
+peUiUpGlyph du 25B2h,0
+peUiDownGlyph du 25BCh,0
 peUiDefaultVersion du '1.0.0',0
 peUiDefaultMr du 'OFFSET-pack.mrpack',0
 peUiDefaultZip du 'OFFSET-pack.zip',0
@@ -228,7 +231,7 @@ proc ShowPackExportControls uses esi
  ret
 endp
 
-; First visible row of the 3-row source list, keeping the selection in view.
+; First visible row of the 3-row source list, clamped to the current count.
 proc PackExportListTop
     invoke SendMessageA,[hPeUiSource],CB_GETCOUNT,0,0
     mov ecx,eax
@@ -236,10 +239,8 @@ proc PackExportListTop
     jge @f
     xor ecx,ecx
 @@:
-    push ecx
-    invoke SendMessageA,[hPeUiSource],CB_GETCURSEL,0,0
-    pop ecx
-    dec eax
+    mov eax,[peUiListTop]
+    cmp eax,0
     jge @f
     xor eax,eax
 @@:
@@ -247,16 +248,48 @@ proc PackExportListTop
     jle @f
     mov eax,ecx
 @@:
+    mov [peUiListTop],eax
     ret
 endp
 
 proc PaintPackExportVersionList uses ebx esi edi,dc
-    local top:DWORD,count:DWORD
+    local top:DWORD,count:DWORD,rowW:DWORD,textW:DWORD
     stdcall FillRR,440,202,624,72,7,A_FIELD
     stdcall PackExportListTop
     mov [top],eax
     invoke SendMessageA,[hPeUiSource],CB_GETCOUNT,0,0
     mov [count],eax
+    mov [rowW],616
+    mov [textW],596
+    cmp eax,3
+    jbe .noScroll
+    mov [rowW],586
+    mov [textW],566
+    ; Up scroll button
+    stdcall HotAdd,1034,204,26,32
+    stdcall HoverLevel,eax
+    stdcall Mix,A_SECOND,A_SECOND_HI,eax
+    stdcall FillRR,1034,204,26,32,5,eax
+    mov ecx,T_INK
+    cmp [top],0
+    jne @f
+    mov ecx,T_MUTED
+@@:
+    stdcall TextC,0,peUiUpGlyph,1034,204,26,32,[fSmall],ecx
+    ; Down scroll button
+    stdcall HotAdd,1034,240,26,32
+    stdcall HoverLevel,eax
+    stdcall Mix,A_SECOND,A_SECOND_HI,eax
+    stdcall FillRR,1034,240,26,32,5,eax
+    mov eax,[top]
+    add eax,3
+    mov ecx,T_INK
+    cmp eax,[count]
+    jb @f
+    mov ecx,T_MUTED
+@@:
+    stdcall TextC,0,peUiDownGlyph,1034,240,26,32,[fSmall],ecx
+.noScroll:
     invoke SendMessageA,[hPeUiSource],CB_GETCURSEL,0,0
     mov edi,eax
     xor esi,esi
@@ -273,15 +306,16 @@ proc PaintPackExportVersionList uses ebx esi edi,dc
     mov ebx,esi
     imul ebx,24
     add ebx,204
+    stdcall HotAdd,444,ebx,[rowW],22
     mov eax,esi
     add eax,[top]
     cmp eax,edi
     jne .plain
-    stdcall FillRR,444,ebx,616,22,4,[themeAccentARGB]
-    stdcall Text,0,peUiListW,452,ebx,596,22,[fBody],T_WHITE
+    stdcall FillRR,444,ebx,[rowW],22,4,[themeAccentARGB]
+    stdcall Text,0,peUiListW,452,ebx,[textW],22,[fBody],T_WHITE
     jmp .next
 .plain:
-    stdcall Text,0,peUiListW,452,ebx,596,22,[fBody],T_INK
+    stdcall Text,0,peUiListW,452,ebx,[textW],22,[fBody],T_INK
 .next:
     inc esi
     jmp .row
@@ -693,6 +727,25 @@ proc ClickPackExport uses ebx,x,y
  jb .done
  cmp [x],1064
  jae .done
+ invoke SendMessageA,[hPeUiSource],CB_GETCOUNT,0,0
+ mov ebx,eax
+ cmp ebx,3
+ jbe .selectRow
+ cmp [x],1034
+ jb .selectRow
+ cmp [y],238
+ jae .scrollDown
+ cmp [peUiListTop],0
+ je .done
+ dec [peUiListTop]
+ jmp .redraw
+.scrollDown:
+ sub ebx,3
+ cmp [peUiListTop],ebx
+ jge .done
+ inc [peUiListTop]
+ jmp .redraw
+.selectRow:
  mov eax,[y]
  sub eax,202
  xor edx,edx

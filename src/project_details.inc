@@ -7,16 +7,12 @@ dqRoot dd 0
 dqProvider dd 0
 dqIsPack dd 0
 dqMrProject db 'https://api.modrinth.com/v2/project/',0
-dqCfProject db 'https://api.curseforge.com/v1/mods/',0
-dqDescriptionSuffix db '/description',0
+dqMrMirror db 'https://mod.mcimirror.top/modrinth/v2/project/',0
 dqKBody db 'body',0
 dqKLicense db 'license',0
 dqKLicenseId db 'id',0
 dqKDownloads db 'downloads',0
-dqKDownloadCount db 'downloadCount',0
-dqKAuthors db 'authors',0
 dqMetaMr db 'Modrinth',13,10,'Downloads: %u',13,10,'License: %s',0
-dqMetaCf db 'CurseForge',13,10,'Downloads: %u',13,10,'Author: %s',0
 dqUnknown db '-',0
 dqFormat db '%u',0
 dqMrType db 'mod',0
@@ -74,19 +70,7 @@ proc DqRequest
  invoke MultiByteToWideChar,65001,8,dqUrl,-1,dqUrlW,8192
  test eax,eax
  jz .bad
- cmp [dqProvider],0
- jne .curse
  stdcall HttpRequest,dqUrlW,0,mrHeader,0
- jmp .response
-.curse:
- stdcall CfMakeHeaders
- test eax,eax
- jz .bad
- stdcall HttpRequest,dqUrlW,0,cfHeadersW,0
- mov [dqResponse],eax
- stdcall CfWipeHeaders
- mov eax,[dqResponse]
-.response:
  mov [dqResponse],eax
  test eax,eax
  jz .bad
@@ -173,7 +157,7 @@ proc DetailPlain uses ebx esi edi,source,destination,capacity
  test ebx,ebx
  jz .done
  cmp edi,[limit]
- jae .bad
+ jae .done
  cmp bl,'<'
  je .tagStart
  cmp [blocked],0
@@ -353,42 +337,42 @@ proc DetailPlain uses ebx esi edi,source,destination,capacity
  jmp .tagByte
 .entity:
  ; Fixed named entities and numeric scalar references only.
- stdcall CfPrefix,esi,dqEntityAmp
+ stdcall VsPrefix,esi,dqEntityAmp
  test eax,eax
  jz .entityLt
  mov al,'&'
  mov ebx,5
  jmp .entityWrite
 .entityLt:
- stdcall CfPrefix,esi,dqEntityLt
+ stdcall VsPrefix,esi,dqEntityLt
  test eax,eax
  jz .entityGt
  mov al,'<'
  mov ebx,4
  jmp .entityWrite
 .entityGt:
- stdcall CfPrefix,esi,dqEntityGt
+ stdcall VsPrefix,esi,dqEntityGt
  test eax,eax
  jz .entityQuot
  mov al,'>'
  mov ebx,4
  jmp .entityWrite
 .entityQuot:
- stdcall CfPrefix,esi,dqEntityQuot
+ stdcall VsPrefix,esi,dqEntityQuot
  test eax,eax
  jz .entityApos
  mov al,34
  mov ebx,6
  jmp .entityWrite
 .entityApos:
- stdcall CfPrefix,esi,dqEntityApos
+ stdcall VsPrefix,esi,dqEntityApos
  test eax,eax
  jz .entityNbsp
  mov al,39
  mov ebx,6
  jmp .entityWrite
 .entityNbsp:
- stdcall CfPrefix,esi,dqEntityNbsp
+ stdcall VsPrefix,esi,dqEntityNbsp
  test eax,eax
  jz .numeric
  mov al,' '
@@ -467,7 +451,7 @@ proc DetailPlain uses ebx esi edi,source,destination,capacity
  mov edx,[limit]
  sub edx,edi
  cmp eax,edx
- jae .bad
+ jae .done
  lea edx,[utf8]
  mov ecx,eax
 .copyScalar:
@@ -503,10 +487,7 @@ proc ProjectFetchDetails uses ebx esi edi,provider,projectId,isPack
  mov byte [detailSummary],0
  mov byte [detailBody],0
  mov byte [detailMeta],0
- mov eax,[provider]
- cmp eax,1
- ja .bad
- mov [dqProvider],eax
+ mov [dqProvider],0
  mov eax,[isPack]
  cmp eax,1
  ja .bad
@@ -515,29 +496,20 @@ proc ProjectFetchDetails uses ebx esi edi,provider,projectId,isPack
  test eax,eax
  jz .bad
  invoke lstrcpyA,dqId,[projectId]
- cmp [dqProvider],0
- jne .cfUrl
  invoke lstrcpyA,dqUrl,dqMrProject
- jmp .id
-.cfUrl:
- stdcall ModNumber,dqId
- test eax,eax
- jz .bad
- invoke lstrcpyA,dqUrl,dqCfProject
-.id:
  stdcall ModAppend,dqUrl,8192,dqId
  stdcall SetStatusA,dqLoadingStatus
  stdcall DqRequest
  test eax,eax
+ jnz .gotProject
+ invoke lstrcpyA,dqUrl,dqMrMirror
+ stdcall ModAppend,dqUrl,8192,dqId
+ stdcall DqRequest
+ test eax,eax
  jz .bad
+.gotProject:
  mov eax,[dqRoot]
- cmp [dqProvider],0
- je .root
- stdcall JsonGet,[dqContext],eax,cfKData
-.root:
  mov [root],eax
- cmp [dqProvider],0
- jne .cfValidate
  stdcall JsonGet,[dqContext],[root],mrKId
  stdcall MrCopy,[dqContext],eax,dqValue,512
  invoke lstrcmpA,dqValue,dqId
@@ -553,49 +525,15 @@ proc ProjectFetchDetails uses ebx esi edi,provider,projectId,isPack
  invoke lstrcmpA,dqValue,ebx
  test eax,eax
  jnz .bad
- mov ebx,mrKTitle
- jmp .title
-.cfValidate:
- stdcall JsonGet,[dqContext],[root],cfKId
- stdcall JsonInt,[dqContext],eax
- mov ebx,eax
- stdcall ModNumber,dqId
- cmp eax,ebx
- jne .bad
- stdcall JsonGet,[dqContext],[root],cfKGame
- stdcall JsonInt,[dqContext],eax
- cmp eax,432
- jne .bad
- stdcall JsonGet,[dqContext],[root],cfKClass
- stdcall JsonInt,[dqContext],eax
- mov ebx,6
- cmp [dqIsPack],0
- je .class
- mov ebx,4471
-.class:
- cmp eax,ebx
- jne .bad
- mov ebx,cfKName
-.title:
- stdcall JsonGet,[dqContext],[root],ebx
+ stdcall JsonGet,[dqContext],[root],mrKTitle
  stdcall MrCopy,[dqContext],eax,detailTitle,512
  test eax,eax
  jle .bad
- mov ebx,mrKDescription
- cmp [dqProvider],0
- je .summary
- mov ebx,cfKSummary
-.summary:
- stdcall JsonGet,[dqContext],[root],ebx
+ stdcall JsonGet,[dqContext],[root],mrKDescription
  stdcall MrCopy,[dqContext],eax,detailSummary,1024
  cmp eax,-1
  je .bad
- mov ebx,dqKDownloads
- cmp [dqProvider],0
- je .downloads
- mov ebx,dqKDownloadCount
-.downloads:
- stdcall JsonGet,[dqContext],[root],ebx
+ stdcall JsonGet,[dqContext],[root],dqKDownloads
  stdcall JsonInt,[dqContext],eax
  test eax,eax
  jns .downloadsValid
@@ -603,30 +541,15 @@ proc ProjectFetchDetails uses ebx esi edi,provider,projectId,isPack
 .downloadsValid:
  mov [downloads],eax
  invoke lstrcpyA,dqValue,dqUnknown
- cmp [dqProvider],0
- jne .cfAuthor
  stdcall JsonGet,[dqContext],[root],dqKLicense
  stdcall JsonGet,[dqContext],eax,dqKLicenseId
  stdcall MrCopy,[dqContext],eax,dqValue,512
+ test eax,eax
+ jg @f
+ invoke lstrcpyA,dqValue,dqUnknown
+@@:
  cinvoke wsprintfA,detailMeta,dqMetaMr,[downloads],dqValue
  stdcall JsonGet,[dqContext],[root],dqKBody
- stdcall MrCopy,[dqContext],eax,dqRaw,131072
- cmp eax,-1
- je .bad
- jmp .plain
-.cfAuthor:
- stdcall JsonGet,[dqContext],[root],dqKAuthors
- stdcall JsonAt,[dqContext],eax,0
- stdcall JsonGet,[dqContext],eax,cfKName
- stdcall MrCopy,[dqContext],eax,dqValue,512
- cinvoke wsprintfA,detailMeta,dqMetaCf,[downloads],dqValue
- invoke lstrcpyA,dqUrl,dqCfProject
- stdcall ModAppend,dqUrl,8192,dqId
- stdcall ModAppend,dqUrl,8192,dqDescriptionSuffix
- stdcall DqRequest
- test eax,eax
- jz .bad
- stdcall JsonGet,[dqContext],[dqRoot],cfKData
  stdcall MrCopy,[dqContext],eax,dqRaw,131072
  cmp eax,-1
  je .bad

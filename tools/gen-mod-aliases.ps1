@@ -5,6 +5,7 @@ $out = [Collections.Generic.List[string]]::new()
 $out.Add('; Generated from mod_aliases.json. Original name/alias index; no reference launcher data.')
 $aliases = [Collections.Generic.List[string]]::new()
 $projects = [Collections.Generic.List[string]]::new()
+$slugs = [Collections.Generic.List[string]]::new()
 $seen = @{}
 function Bytes([string]$s) { ((@([Text.Encoding]::UTF8.GetBytes($s)) + 0) -join ',') }
 function Words([string]$s) { ((@($s.ToCharArray() | ForEach-Object {[int]$_}) + 0) -join ',') }
@@ -14,10 +15,16 @@ for ($i=0; $i -lt $rows.Count; $i++) {
     if (!$r.name -or [Text.Encoding]::UTF8.GetByteCount($r.name) -gt 160) { throw "Invalid name at $i" }
     $out.Add(('cnQuery{0} db {1}' -f $i,(Bytes $r.query)))
     $out.Add(('cnTitle{0} db {1}' -f $i,(Bytes $r.name)))
+    $idRef = '0'
     if ($r.id) {
         if ($r.id -notmatch '^[A-Za-z0-9]{8}$') {throw "Invalid project ID at $i"}
         $out.Add(('cnId{0} db {1}' -f $i,(Bytes $r.id)))
         $projects.Add(('dd cnId{0},cnTitle{0}' -f $i))
+        $idRef = 'cnId{0}' -f $i
+    }
+    if ($r.slug -and $r.slug -notmatch '-alias$') {
+        $out.Add(('cnSlug{0} db {1}' -f $i,(Bytes $r.slug)))
+        $slugs.Add(('dd cnSlug{0},cnTitle{0}' -f $i))
     }
     $j=0
     foreach($a in $r.aliases) {
@@ -28,7 +35,7 @@ for ($i=0; $i -lt $rows.Count; $i++) {
         $label='cnAlias{0}_{1}' -f $i,$j
         $out.Add('align 2')
         $out.Add(('{0} dw {1}' -f $label,(Words $norm)))
-        $aliases.Add(('dd {0},{1},cnQuery{2}' -f $label,$norm.Length,$i))
+        $aliases.Add(('dd {0},{1},cnQuery{2},{3}' -f $label,$norm.Length,$i,$idRef))
         $j++
     }
 }
@@ -37,4 +44,6 @@ $out.Add('align 4')
 $out.Add('cnAliasTable:'); $out.AddRange($aliases)
 $out.Add(('CN_PROJECT_COUNT = {0}' -f $projects.Count))
 $out.Add('cnProjectTable:'); $out.AddRange($projects)
+$out.Add(('CN_SLUG_COUNT = {0}' -f $slugs.Count))
+$out.Add('cnSlugTable:'); $out.AddRange($slugs)
 [IO.File]::WriteAllLines((Join-Path $ProjectRoot 'src/mod_aliases_data.inc'),$out,[Text.Encoding]::ASCII)

@@ -124,15 +124,15 @@ proc LangLoad
 endp
 
 proc LangSave
+    stdcall EnsureSettingsIni
     mov eax,[uiLang]
     invoke WritePrivateProfileStringW,sectionName,kLanguage,dword [langCodes+eax*4],iniPath
     ret
 endp
 
 ; Switch language at runtime: strings, fonts, list contents and cue banners.
+; Safe to invoke even while a background download/load worker is running.
 proc LangSet uses ebx esi,index
-    cmp [busy],0
-    jne .done
     mov eax,[index]
     cmp eax,LANG_COUNT
     jae .done
@@ -161,13 +161,56 @@ proc LangSet uses ebx esi,index
     cmp esi,5
     jb .kinds
     invoke SendMessageW,[hVLoader],CB_SETCURSEL,ebx,0
+    ; Version Hub target MC filter & loader kind combos
+    invoke SendMessageW,[hVmLcFilter],CB_GETCURSEL,0,0
+    mov ebx,eax
+    invoke SendMessageW,[hVmLcFilter],CB_RESETCONTENT,0,0
+    invoke SendMessageW,[hVmLcFilter],CB_ADDSTRING,0,sVRelease
+    invoke SendMessageW,[hVmLcFilter],CB_ADDSTRING,0,sVSnapshot
+    invoke SendMessageW,[hVmLcFilter],CB_ADDSTRING,0,sVAll
+    invoke SendMessageW,[hVmLcFilter],CB_SETCURSEL,ebx,0
+    invoke SendMessageW,[hVmLcKind],CB_GETCURSEL,0,0
+    mov ebx,eax
+    invoke SendMessageW,[hVmLcKind],CB_RESETCONTENT,0,0
+    xor esi,esi
+.lcKinds:
+    invoke SendMessageW,[hVmLcKind],CB_ADDSTRING,0,dword [vUiNames+esi*4]
+    inc esi
+    cmp esi,5
+    jb .lcKinds
+    invoke SendMessageW,[hVmLcKind],CB_SETCURSEL,ebx,0
+    ; Pack loader filter
+    invoke SendMessageW,[hPackLoader],CB_GETCURSEL,0,0
+    mov ebx,eax
+    invoke SendMessageW,[hPackLoader],CB_RESETCONTENT,0,0
+    invoke SendMessageW,[hPackLoader],CB_ADDSTRING,0,sPackLoaderAll
+    xor esi,esi
+.pkKinds:
+    invoke SendMessageA,[hPackLoader],CB_ADDSTRING,0,dword [modLoaderNames+esi*4]
+    inc esi
+    cmp esi,4
+    jb .pkKinds
+    invoke SendMessageW,[hPackLoader],CB_SETCURSEL,ebx,0
     invoke SendMessageW,[hVCQuery],1501h,0,sVSearchCue
     invoke SendMessageW,[hModQuery],1501h,0,sModQueryCue
+    cmp [busy],0
+    je .fillQueue
+    cmp [workerCallback],VersionWorker
+    je .chkModLocal
+.fillQueue:
     stdcall VersionFillQueue
+.chkModLocal:
     cmp [currentPage],4
     jne .title
     cmp [modTab],1
     jne .title
+    cmp [busy],0
+    je .fillLocal
+    cmp [workerCallback],ModWorker
+    je .title
+    cmp [workerCallback],VmModsWorker
+    je .title
+.fillLocal:
     stdcall RefreshLocalList
 .title:
     invoke SendMessageW,[hPackQuery],1501h,0,sPackQueryCue
@@ -178,7 +221,10 @@ proc LangSet uses ebx esi,index
     mov [transActive],0
     mov [transEase],1024
     stdcall SyncPage
+    cmp [busy],0
+    jne .saveLang
     invoke lstrcpyW,statusText,sReady
+.saveLang:
     stdcall LangSave
     invoke InvalidateRect,[hWnd],0,0
 .done:

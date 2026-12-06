@@ -517,82 +517,6 @@ proc PMavenPath uses esi edi
  ret
 endp
 
-proc PHashFile uses ebx esi edi,pathW,dest
- locals
-  provider dd ?
-  hash dd ?
-  file dd ?
-  got dd ?
-  size dd ?
-  success dd ?
-  digest rb 20
-  buffer rb 16384
- endl
- mov [provider],0
- mov [hash],0
- mov [file],-1
- mov [success],0
- invoke CryptAcquireContextW,addr provider,0,0,1,0F0000000h
- test eax,eax
- jz .done
- invoke CryptCreateHash,[provider],08004h,0,0,addr hash
- test eax,eax
- jz .done
- invoke CreateFileW,[pathW],GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0
- cmp eax,-1
- je .done
- mov [file],eax
-.read:
- cmp [engineCancel],0
- jne .done
- invoke ReadFile,[file],addr buffer,16384,addr got,0
- test eax,eax
- jz .done
- cmp [got],0
- je .finish
- invoke CryptHashData,[hash],addr buffer,[got],0
- test eax,eax
- jz .done
- jmp .read
-.finish:
- mov [size],20
- invoke CryptGetHashParam,[hash],2,addr digest,addr size,0
- test eax,eax
- jz .done
- lea esi,[digest]
- mov edi,[dest]
- mov ecx,20
-.hex:
- lodsb
- mov dl,al
- shr al,4
- movzx eax,al
- mov al,[pHex+eax]
- stosb
- movzx eax,dl
- and eax,15
- mov al,[pHex+eax]
- stosb
- loop .hex
- mov byte [edi],0
- mov [success],1
-.done:
- cmp [file],-1
- je .destroy
- invoke CloseHandle,[file]
-.destroy:
- cmp [hash],0
- je .release
- invoke CryptDestroyHash,[hash]
-.release:
- cmp [provider],0
- je .return
- invoke CryptReleaseContext,[provider],0
-.return:
- mov eax,[success]
- ret
-endp
-
 ; Prepare and download one child library before serializing its artifact.
 proc PPrepareLibrary uses ebx esi edi,ctx,token
  locals
@@ -715,22 +639,46 @@ proc PPrepareLibrary uses ebx esi edi,ctx,token
  je .remoteHash
  test eax,FILE_ATTRIBUTE_DIRECTORY+400h
  jnz .bad
- stdcall PHashFile,pFilePath,pHash
+ stdcall Sha1File,pFilePath,pHash
  test eax,eax
  jz .bad
  jmp .download
 .remoteHash:
+ ; Fetch Maven .sha1 with redirects allowed, 3x retry, and BMCLAPI mirror fallback.
  invoke lstrcpyA,pValue,pUrl
  invoke lstrcatA,pValue,pShaSuffix
+ mov ebx,3
+.tryShaOfficial:
+ cmp [engineCancel],0
+ jne .bad
  invoke MultiByteToWideChar,65001,8,pValue,-1,pWide,8192
  test eax,eax
  jz .bad
- stdcall HttpRequest,pWide,0,0,0
+ stdcall HttpRequestEx,pWide,0,0,0,1
+ test eax,eax
+ jz .retryShaOfficial
+ cmp [httpStatus],200
+ je .gotShaResp
+ stdcall FreeMem,eax
+.retryShaOfficial:
+ dec ebx
+ jz .tryShaMirror
+ invoke Sleep,500
+ jmp .tryShaOfficial
+.tryShaMirror:
+ stdcall McMirrorUrl,pValue,pRepo,4096,1,0
  test eax,eax
  jz .bad
- mov [response],eax
+ invoke MultiByteToWideChar,65001,8,pRepo,-1,pWide,8192
+ test eax,eax
+ jz .bad
+ stdcall HttpRequestEx,pWide,0,0,0,1
+ test eax,eax
+ jz .bad
  cmp [httpStatus],200
- jne .freeBad
+ jne .freeShaResp
+.gotShaResp:
+ mov [response],eax
  mov esi,eax
  mov edi,pHash
  mov ecx,40
@@ -754,6 +702,8 @@ proc PPrepareLibrary uses ebx esi edi,ctx,token
 .download:
  stdcall McDownload,pUrl,pFilePath,pHash,1
  ret
+.freeShaResp:
+ mov [response],eax
 .freeBad:
  stdcall FreeMem,[response]
 .bad:

@@ -16,12 +16,12 @@ import kernel32,\
  CloseHandle,'CloseHandle',CreateProcessW,'CreateProcessW',WaitForSingleObject,'WaitForSingleObject',\
  CreatePipe,'CreatePipe',SetHandleInformation,'SetHandleInformation',PeekNamedPipe,'PeekNamedPipe',\
  CreateFileMappingW,'CreateFileMappingW',MapViewOfFile,'MapViewOfFile',UnmapViewOfFile,'UnmapViewOfFile',\
- GetSystemTimeAsFileTime,'GetSystemTimeAsFileTime',GetLocalTime,'GetLocalTime',CompareFileTime,'CompareFileTime',GetFileTime,'GetFileTime',SetFilePointer,'SetFilePointer',\
+ GetSystemTimeAsFileTime,'GetSystemTimeAsFileTime',GetLocalTime,'GetLocalTime',CompareFileTime,'CompareFileTime',GetFileTime,'GetFileTime',SetFilePointer,'SetFilePointer',SetFilePointerEx,'SetFilePointerEx',\
  GetExitCodeProcess,'GetExitCodeProcess',GetSystemDirectoryW,'GetSystemDirectoryW',GetWindowsDirectoryW,'GetWindowsDirectoryW',\
  MultiByteToWideChar,'MultiByteToWideChar',WideCharToMultiByte,'WideCharToMultiByte',LCMapStringW,'LCMapStringW',\
  lstrcpyW,'lstrcpyW',lstrcatW,'lstrcatW',lstrlenW,'lstrlenW',lstrlenA,'lstrlenA',lstrcpyA,'lstrcpyA',\
  lstrcatA,'lstrcatA',lstrcmpA,'lstrcmpA',lstrcmpiA,'lstrcmpiA',GetLastError,'GetLastError',\
- CreateDirectoryW,'CreateDirectoryW',DeleteFileW,'DeleteFileW',MoveFileExW,'MoveFileExW',CreateHardLinkW,'CreateHardLinkW',CopyFileW,'CopyFileW',TerminateProcess,'TerminateProcess',\
+ CreateDirectoryW,'CreateDirectoryW',RemoveDirectoryW,'RemoveDirectoryW',SetFileAttributesW,'SetFileAttributesW',DeleteFileW,'DeleteFileW',MoveFileExW,'MoveFileExW',CreateHardLinkW,'CreateHardLinkW',CopyFileW,'CopyFileW',TerminateProcess,'TerminateProcess',\
  CreateThread,'CreateThread',GetTickCount,'GetTickCount',Sleep,'Sleep',MulDiv,'MulDiv',\
  GetPrivateProfileStringW,'GetPrivateProfileStringW',WritePrivateProfileStringW,'WritePrivateProfileStringW',GetPrivateProfileIntW,'GetPrivateProfileIntW',\
  QueryPerformanceCounter,'QueryPerformanceCounter',QueryPerformanceFrequency,'QueryPerformanceFrequency',GetUserDefaultUILanguage,'GetUserDefaultUILanguage'

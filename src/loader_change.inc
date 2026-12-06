@@ -8,13 +8,16 @@ lcSerial dd 0
 lcFailureReason dd 0
 lcScratchSeed dd 0
 lcScratchSuffix du '\.offset-loader-change\',0
+lcWildW du '\*',0
 lcTagFormat db '%08X-%08X-%08X',0
 lcScratchFormat db '%08X',0
 lcNativeFormat db 'offset-natives-%s',0
 lcPendingPrefixW du '\offset-loader-pending-',0
 lcKeyNative db 'offsetNatives',0
 lcKeyBefore db 'offsetLoaderBefore',0
+lcKeyBeforeJar db 'offsetLoaderBeforeJar',0
 lcKeyRuntime db 'offsetLoaderArtifacts',0
+lcTrueLiteral db 'true',0
 lcNeoFormFlagA db '--fml.neoFormVersion',0
 lcRuntimeCoreFormat db 'net/neoforged/neoforge/%s/neoforge-%s-%s.jar',0
 lcRuntimeMcFormat db 'net/minecraft/client/%s-%s/client-%s-%s-%s.jar',0
@@ -26,6 +29,7 @@ lcRuntimeArrayOpen db '[',0
 lcRuntimePathOpen db '{"path":',0
 lcRuntimeHashOpen db ',"sha1":',0
 lcHistoryFormat db 'offset-loader-before-%s.json',0
+lcHistoryJarFormat db 'offset-loader-before-%s.jar',0
 lcHistoryPrefixA db 'offset-loader-before-',0
 lcMsgInvalid db 'This profile cannot change its loader safely.',0
 lcMsgPreparing db 'Preparing loader change...',0
@@ -43,6 +47,11 @@ lcBootstrapA db 'cpw.mods.bootstraplauncher.BootstrapLauncher',0
 
 lcBaseA rb 128
 lcVersionA rb 128
+lcTargetBaseA rb 128
+lcTargetKind dd 0
+lcBackupBaseA rb 128
+lcBackupKind dd 0
+lcSavedVersionA rb 128
 lcRecord rb VS_SIZE
 lcSourceA rb 128
 lcTargetA rb 128
@@ -50,7 +59,9 @@ lcTagA rb 128
 lcScratchLeafA rb 16
 lcNativeNameA rb 128
 lcHistoryLeafA rb 128
+lcHistoryJarLeafA rb 128
 lcBaseHashA rb 64
+lcNewBaseHashA rb 64
 lcOldHashA rb 64
 lcRootW rw 1024
 lcSavedRootW rw 1024
@@ -62,8 +73,11 @@ lcSourceJarW rw 2048
 lcBaseJsonW rw 2048
 lcBaseJarW rw 2048
 lcBackupW rw 2048
+lcBackupJarW rw 2048
 lcHistoryW rw 2048
+lcHistoryJarW rw 2048
 lcPendingW rw 2048
+lcPendingJarW rw 2048
 lcNativeTargetW rw 2048
 lcNativeStageW rw 2048
 
@@ -217,7 +231,10 @@ proc LcReadVersion uses ebx esi edi,ctx,base,version,kindOut
 .withoutNeo:
  mov eax,[found]
  test eax,eax
- jz .bad
+ jnz .hasLoader
+ mov edx,[version]
+ mov byte [edx],0
+.hasLoader:
  mov edx,[kindOut]
  mov [edx],eax
  mov eax,1
@@ -273,7 +290,7 @@ proc LcGameFlag uses ebx,ctx,flag,destination
  ret
 endp
 
-; Profiles accepted here are standalone launcher-normalized JSON documents.
+; Profiles accepted here are standalone vanilla or launcher-normalized JSON documents.
 proc LcCheckProfile uses ebx,ctx,id,base,hashOut
  local root:DWORD,value[128]:BYTE
  stdcall JsonRoot,[ctx]
@@ -289,27 +306,21 @@ proc LcCheckProfile uses ebx,ctx,id,base,hashOut
  stdcall JsonGet,[ctx],ebx,pInheritKey
  test eax,eax
  jnz .bad
- stdcall JsonGet,[ctx],ebx,pNormalizedKey
- stdcall JsonBool,[ctx],eax
- cmp eax,1
- jne .bad
  stdcall JsonGet,[ctx],ebx,pBaseKey
+ test eax,eax
+ jz .vanillaCheck
  stdcall VsString,[ctx],eax,addr value,128
  test eax,eax
  jz .bad
  invoke lstrcmpA,addr value,[base]
  test eax,eax
  jnz .bad
- stdcall JsonGet,[ctx],ebx,pArgsKey
- mov ebx,eax
- stdcall JsonGet,[ctx],ebx,pJvmKey
- stdcall PIsArray,[ctx],eax
+ jmp .mainCheck
+.vanillaCheck:
+ invoke lstrcmpA,[id],[base]
  test eax,eax
- jz .bad
- stdcall JsonGet,[ctx],ebx,pGameKey
- stdcall PIsArray,[ctx],eax
- test eax,eax
- jz .bad
+ jnz .bad
+.mainCheck:
  stdcall JsonGet,[ctx],[root],pMainKey
  stdcall VsString,[ctx],eax,addr value,128
  test eax,eax
@@ -332,6 +343,7 @@ proc LoaderChangeLoad uses ebx,rootPath,id
   text dd ?
   ctx dd ?
   version rb 128
+  jarLeaf rb 128
   kind dd ?
   hash rb 64
   path rw 2048
@@ -340,8 +352,11 @@ proc LoaderChangeLoad uses ebx,rootPath,id
  mov [ctx],0
  mov [lcKind],0
  mov [lcBackupReady],0
+ mov [lcBackupKind],0
  mov byte [lcBaseA],0
  mov byte [lcVersionA],0
+ mov byte [lcBackupBaseA],0
+ mov word [lcBackupJarW],0
  stdcall MemoryDetect
  stdcall VsRead,[rootPath],[id],lcRecord,1
  test eax,eax
@@ -353,9 +368,6 @@ proc LoaderChangeLoad uses ebx,rootPath,id
  invoke lstrcpyA,lcSourceA,[id]
  invoke lstrcpyA,lcBaseA,lcRecord+VS_BASE
  stdcall LoaderSafeId,lcBaseA
- test eax,eax
- jz .bad
- invoke lstrcmpA,lcBaseA,lcSourceA
  test eax,eax
  jz .bad
  invoke lstrcpyW,lcProfileW,lcRecord+VS_PROFILE
@@ -375,8 +387,26 @@ proc LoaderChangeLoad uses ebx,rootPath,id
  stdcall LcReadVersion,[ctx],lcBaseA,lcVersionA,lcKind
  test eax,eax
  jz .bad
+ ; Check optional rollback pointer (supports both same-MC and cross-MC rollbacks).
  stdcall JsonRoot,[ctx]
- stdcall JsonGet,[ctx],eax,lcKeyBefore
+ mov ebx,eax
+ stdcall JsonGet,[ctx],ebx,lcKeyBeforeJar
+ test eax,eax
+ jz .checkJsonBackup
+ stdcall VsString,[ctx],eax,addr jarLeaf,128
+ test eax,eax
+ jz .checkJsonBackup
+ stdcall LcBeforeJarValid,addr jarLeaf
+ test eax,eax
+ jz .checkJsonBackup
+ invoke MultiByteToWideChar,65001,8,addr jarLeaf,-1,addr path,128
+ test eax,eax
+ jz .checkJsonBackup
+ invoke lstrcpyW,lcBackupJarW,lcProfileW
+ invoke lstrcatW,lcBackupJarW,pSlashW
+ invoke lstrcatW,lcBackupJarW,addr path
+.checkJsonBackup:
+ stdcall JsonGet,[ctx],ebx,lcKeyBefore
  test eax,eax
  jz .good
  stdcall VsString,[ctx],eax,addr version,128
@@ -395,7 +425,6 @@ proc LoaderChangeLoad uses ebx,rootPath,id
  mov [ctx],0
  stdcall FreeMem,[text]
  mov [text],0
- ; Only expose a rollback when its JSON still matches this profile and game.
  stdcall VsRegularFile,lcBackupW
  test eax,eax
  jz .good
@@ -407,18 +436,37 @@ proc LoaderChangeLoad uses ebx,rootPath,id
  test eax,eax
  jz .good
  mov [ctx],eax
- stdcall LcCheckProfile,eax,lcSourceA,lcBaseA,addr hash
+ ; Determine backup's base version (offsetBase or id for vanilla).
+ stdcall JsonRoot,[ctx]
+ stdcall JsonGet,[ctx],eax,pBaseKey
+ test eax,eax
+ jz .bkBaseId
+ stdcall VsString,[ctx],eax,lcBackupBaseA,128
+ test eax,eax
+ jnz .bkValidate
+.bkBaseId:
+ invoke lstrcpyA,lcBackupBaseA,lcSourceA
+.bkValidate:
+ stdcall LcCheckProfile,[ctx],lcSourceA,lcBackupBaseA,addr hash
  test eax,eax
  jz .good
- invoke lstrcmpiA,addr hash,lcBaseHashA
- test eax,eax
- jnz .good
- stdcall LcReadVersion,[ctx],lcBaseA,addr version,addr kind
+ stdcall LcReadVersion,[ctx],lcBackupBaseA,addr version,addr kind
  test eax,eax
  jz .good
  mov eax,[kind]
- cmp eax,[lcKind]
- jne .good
+ mov [lcBackupKind],eax
+ invoke lstrcmpiA,addr hash,lcBaseHashA
+ test eax,eax
+ jz .bkReady
+ cmp word [lcBackupJarW],0
+ je .good
+ stdcall VsRegularFile,lcBackupJarW
+ test eax,eax
+ jz .good
+ stdcall VerifySha1,lcBackupJarW,addr hash
+ test eax,eax
+ jz .good
+.bkReady:
  mov [lcBackupReady],1
 .good:
  mov ebx,1
@@ -489,6 +537,7 @@ proc LcTag uses ebx
  mov [lcScratchSeed],edx
  cinvoke wsprintfA,lcTagA,lcTagFormat,ebx,eax,[lcSerial]
  cinvoke wsprintfA,lcHistoryLeafA,lcHistoryFormat,lcTagA
+ cinvoke wsprintfA,lcHistoryJarLeafA,lcHistoryJarFormat,lcTagA
  ret
 endp
 
@@ -530,6 +579,71 @@ proc LcCreateScratch uses ebx
  ret
 endp
 
+; Recursively remove a scratch directory without traversing reparse points.
+proc LcDeleteTree uses ebx esi edi,dirW,depth
+ locals
+  handle dd ?
+  pattern rw 2048
+  child rw 2048
+  fd WIN32_FIND_DATAW
+ endl
+ cmp [depth],16
+ ja .done
+ invoke GetFileAttributesW,[dirW]
+ cmp eax,-1
+ je .done
+ test eax,0400h
+ jnz .done
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jz .done
+ invoke lstrcpyW,addr pattern,[dirW]
+ invoke lstrcatW,addr pattern,lcWildW
+ invoke FindFirstFileW,addr pattern,addr fd
+ cmp eax,-1
+ je .remove
+ mov [handle],eax
+.next:
+ cmp word [fd.cFileName],'.'
+ jne .entry
+ cmp word [fd.cFileName+2],0
+ je .advance
+ cmp word [fd.cFileName+2],'.'
+ jne .entry
+ cmp word [fd.cFileName+4],0
+ je .advance
+.entry:
+ invoke lstrlenW,[dirW]
+ mov ebx,eax
+ invoke lstrlenW,addr fd.cFileName
+ add eax,ebx
+ cmp eax,2040
+ jae .advance
+ invoke lstrcpyW,addr child,[dirW]
+ invoke lstrcatW,addr child,pSlashW
+ invoke lstrcatW,addr child,addr fd.cFileName
+ test [fd.dwFileAttributes],0400h
+ jnz .advance
+ test [fd.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .file
+ mov eax,[depth]
+ inc eax
+ stdcall LcDeleteTree,addr child,eax
+ jmp .advance
+.file:
+ invoke SetFileAttributesW,addr child,FILE_ATTRIBUTE_NORMAL
+ invoke DeleteFileW,addr child
+.advance:
+ invoke FindNextFileW,[handle],addr fd
+ test eax,eax
+ jnz .next
+ invoke FindClose,[handle]
+.remove:
+ invoke SetFileAttributesW,[dirW],FILE_ATTRIBUTE_NORMAL
+ invoke RemoveDirectoryW,[dirW]
+.done:
+ ret
+endp
+
 proc LcBeforeValid uses esi,value
  stdcall LoaderSafeId,[value]
  test eax,eax
@@ -552,10 +666,36 @@ proc LcBeforeValid uses esi,value
  ret
 endp
 
-; Re-serialize metadata, replacing the one rollback pointer atomically with
-; the main JSON. Apply also installs its own complete native-directory name.
-proc LcStamp uses ebx esi edi,ctx,nativeLeaf,runtimeTable
- local count:DWORD,index:DWORD,wrote:DWORD,key:DWORD,value:DWORD
+proc LcBeforeJarValid uses esi,value
+ stdcall LoaderSafeId,[value]
+ test eax,eax
+ jz .bad
+ stdcall VsPrefix,[value],lcHistoryPrefixA
+ test eax,eax
+ jz .bad
+ invoke lstrlenA,[value]
+ cmp eax,25
+ jb .bad
+ mov esi,[value]
+ cmp dword [esi+eax-4],'.jar'
+ jne .bad
+ mov eax,1
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Re-serialize metadata, replacing the rollback pointers atomically with
+; the main JSON. Supports rewriting id/offsetBase/offsetNormalized for Vanilla
+; or cross-MC version upgrades/downgrades, plus optional beforeJar backup leaf.
+proc LcStamp,ctx,nativeLeaf,runtimeTable
+ stdcall LcStampEx,[ctx],[nativeLeaf],[runtimeTable],0,0,0
+ ret
+endp
+
+proc LcStampEx uses ebx esi edi,ctx,nativeLeaf,runtimeTable,targetIdA,targetBaseA,beforeJarLeaf
+ local count:DWORD,index:DWORD,wrote:DWORD,key:DWORD
  mov [pOutput],0
  mov [pLength],0
  mov [pFailed],0
@@ -583,6 +723,21 @@ proc LcStamp uses ebx esi edi,ctx,nativeLeaf,runtimeTable
  invoke lstrcmpA,pKey,lcKeyBefore
  test eax,eax
  jz .next
+ invoke lstrcmpA,pKey,lcKeyBeforeJar
+ test eax,eax
+ jz .next
+ cmp [targetIdA],0
+ je .chkNative
+ invoke lstrcmpA,pKey,pVersionKey
+ test eax,eax
+ jz .next
+ invoke lstrcmpA,pKey,pBaseKey
+ test eax,eax
+ jz .next
+ invoke lstrcmpA,pKey,pNormalizedKey
+ test eax,eax
+ jz .next
+.chkNative:
  cmp [nativeLeaf],0
  je .emit
  invoke lstrcmpA,pKey,lcKeyNative
@@ -605,10 +760,39 @@ proc LcStamp uses ebx esi edi,ctx,nativeLeaf,runtimeTable
  inc [index]
  jmp .loop
 .fields:
+ cmp [targetIdA],0
+ je .emitBefore
+ cmp [wrote],0
+ je .noCommaId
  stdcall PAdd,pComma
+.noCommaId:
+ stdcall PQuoted,pVersionKey
+ stdcall PAdd,pColon
+ stdcall PQuoted,[targetIdA]
+ stdcall PAdd,pComma
+ stdcall PQuoted,pBaseKey
+ stdcall PAdd,pColon
+ stdcall PQuoted,[targetBaseA]
+ stdcall PAdd,pComma
+ stdcall PQuoted,pNormalizedKey
+ stdcall PAdd,pColon
+ stdcall PAdd,lcTrueLiteral
+ inc [wrote]
+.emitBefore:
+ cmp [wrote],0
+ je .noCommaBefore
+ stdcall PAdd,pComma
+.noCommaBefore:
  stdcall PQuoted,lcKeyBefore
  stdcall PAdd,pColon
  stdcall PQuoted,lcHistoryLeafA
+ cmp [beforeJarLeaf],0
+ je .emitNative
+ stdcall PAdd,pComma
+ stdcall PQuoted,lcKeyBeforeJar
+ stdcall PAdd,pColon
+ stdcall PQuoted,[beforeJarLeaf]
+.emitNative:
  cmp [nativeLeaf],0
  je .close
  stdcall PAdd,pComma
@@ -677,7 +861,7 @@ proc LcRuntimeItem uses ebx esi edi,relative
  stdcall VsRegularFile,addr path
  test eax,eax
  jz .bad
- stdcall PHashFile,addr path,addr hash
+ stdcall Sha1File,addr path,addr hash
  test eax,eax
  jz .bad
  stdcall PAdd,lcRuntimePathOpen
@@ -721,12 +905,12 @@ proc LcBuildRuntimeTable uses ebx,childCtx
  test eax,eax
  jz .bad
  stdcall PAdd,pComma
- cinvoke wsprintfA,addr relative,lcRuntimeMcFormat,lcBaseA,addr form,lcBaseA,addr form,lcRuntimeSrgA
+ cinvoke wsprintfA,addr relative,lcRuntimeMcFormat,lcTargetBaseA,addr form,lcTargetBaseA,addr form,lcRuntimeSrgA
  stdcall LcRuntimeItem,addr relative
  test eax,eax
  jz .bad
  stdcall PAdd,pComma
- cinvoke wsprintfA,addr relative,lcRuntimeMcFormat,lcBaseA,addr form,lcBaseA,addr form,lcRuntimeExtraA
+ cinvoke wsprintfA,addr relative,lcRuntimeMcFormat,lcTargetBaseA,addr form,lcTargetBaseA,addr form,lcRuntimeExtraA
  stdcall LcRuntimeItem,addr relative
  test eax,eax
  jz .bad
@@ -1129,7 +1313,7 @@ proc LcPublish uses ebx,text
  cmp [engineCancel],0
  jne .bad
  ; Refuse an externally edited source since the preparation started.
- stdcall PHashFile,lcSourceJsonW,addr currentHash
+ stdcall Sha1File,lcSourceJsonW,addr currentHash
  test eax,eax
  jz .bad
  invoke lstrcmpiA,addr currentHash,lcOldHashA
@@ -1169,7 +1353,133 @@ proc LcPublish uses ebx,text
  xor eax,eax
  ret
 endp
-proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
+; Ensure target Minecraft base version JSON and client JAR exist in lcRootW.
+; Reuses already-verified local base files, or installs them cleanly via EInstallCore.
+proc LcEnsureBase uses ebx esi edi,targetBaseA
+ locals
+  dir rw 2048
+  text dd ?
+  ctx dd ?
+  hash rb 64
+  ok dd ?
+ endl
+ mov [text],0
+ mov [ctx],0
+ mov [ok],0
+ stdcall LdProfilePaths,[targetBaseA],addr dir,lcBaseJsonW
+ test eax,eax
+ jz .done
+ stdcall LcPath,addr dir,[targetBaseA],pJarW,lcBaseJarW
+ test eax,eax
+ jz .done
+ ; Fast path: already downloaded and hash-verified in lcRootW\versions\<targetBaseA>.
+ stdcall VsRegularFile,lcBaseJsonW
+ test eax,eax
+ jz .download
+ stdcall VsRegularFile,lcBaseJarW
+ test eax,eax
+ jz .download
+ stdcall EReadFile,lcBaseJsonW
+ test eax,eax
+ jz .download
+ mov [text],eax
+ stdcall JsonParse,eax
+ test eax,eax
+ jz .downloadFree
+ mov [ctx],eax
+ stdcall JsonRoot,eax
+ stdcall JsonGet,[ctx],eax,pDownloadsKey
+ stdcall JsonGet,[ctx],eax,pClientKey
+ stdcall JsonGet,[ctx],eax,pShaKey
+ stdcall VsString,[ctx],eax,addr hash,64
+ test eax,eax
+ jz .downloadFree
+ stdcall VerifySha1,lcBaseJarW,addr hash
+ test eax,eax
+ jz .downloadFree
+ mov [ok],1
+ jmp .done
+.downloadFree:
+ stdcall JsonFree,[ctx]
+ mov [ctx],0
+ stdcall FreeMem,[text]
+ mov [text],0
+.download:
+ invoke lstrcpyA,lcSavedVersionA,selectedVersion
+ invoke lstrcpyA,selectedVersion,[targetBaseA]
+ stdcall EInstallCore
+ mov ebx,eax
+ stdcall ECleanup
+ invoke lstrcpyA,selectedVersion,lcSavedVersionA
+ test ebx,ebx
+ jz .done
+ stdcall VsRegularFile,lcBaseJsonW
+ test eax,eax
+ jz .done
+ stdcall VsRegularFile,lcBaseJarW
+ test eax,eax
+ jz .done
+ mov [ok],1
+.done:
+ stdcall JsonFree,[ctx]
+ stdcall FreeMem,[text]
+ mov eax,[ok]
+ ret
+endp
+
+; Atomically back up lcSourceJarW -> lcHistoryJarLeafA and replace lcSourceJarW with srcJarW.
+proc LcSwapJar uses ebx,srcJarW,expectedSha1
+ local wide[128]:WORD
+ invoke MultiByteToWideChar,65001,8,lcHistoryJarLeafA,-1,addr wide,128
+ test eax,eax
+ jz .bad
+ invoke lstrcpyW,lcHistoryJarW,lcProfileW
+ invoke lstrcatW,lcHistoryJarW,pSlashW
+ invoke lstrcatW,lcHistoryJarW,addr wide
+ invoke MultiByteToWideChar,65001,8,lcTagA,-1,addr wide,128
+ invoke lstrcpyW,lcPendingJarW,lcProfileW
+ invoke lstrcatW,lcPendingJarW,lcPendingPrefixW
+ invoke lstrcatW,lcPendingJarW,addr wide
+ invoke lstrcatW,lcPendingJarW,pJarW
+ invoke CopyFileW,[srcJarW],lcPendingJarW,1
+ test eax,eax
+ jz .bad
+ stdcall VerifySha1,lcPendingJarW,[expectedSha1]
+ test eax,eax
+ jz .cleanPending
+ invoke CopyFileW,lcSourceJarW,lcHistoryJarW,1
+ test eax,eax
+ jz .cleanPending
+ cmp [engineCancel],0
+ jne .cleanPending
+ invoke MoveFileExW,lcPendingJarW,lcSourceJarW,9
+ test eax,eax
+ jz .cleanPending
+ mov eax,1
+ ret
+.cleanPending:
+ invoke DeleteFileW,lcPendingJarW
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Legacy same-base loader change entry point; forwards to LoaderChangeApplyEx.
+proc LoaderChangeApply,rootPath,id,targetVersion
+ stdcall LoaderChangeLoad,[rootPath],[id]
+ test eax,eax
+ jz .bad
+ stdcall LoaderChangeApplyEx,[rootPath],[id],lcBaseA,[lcKind],[targetVersion]
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
+; Prism-style full component upgrade/downgrade: changes Minecraft base version,
+; loader kind (0=Vanilla, 1=Fabric, 2=Forge, 3=NeoForge, 4=Quilt), and/or loader version,
+; preserving saves/config/mods/settings with atomic JSON+JAR rollback backup.
+proc LoaderChangeApplyEx uses ebx esi edi,rootPath,id,targetBaseA,targetKind,targetVersion
  locals
   baseText dd ?
   baseCtx dd ?
@@ -1181,6 +1491,8 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
   stampedCtx dd ?
   runtimeTable dd ?
   switched dd ?
+  needJarSwap dd ?
+  beforeJarPtr dd ?
   targetId rb 128
   version rb 128
   detected dd ?
@@ -1198,22 +1510,47 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  mov [stampedCtx],0
  mov [runtimeTable],0
  mov [switched],0
+ mov [needJarSwap],0
+ mov [beforeJarPtr],0
  mov [lcResult],0
  mov [lcFailureReason],0
+ mov word [lcScratchW],0
+ cmp [targetKind],4
+ ja .done
+ stdcall LoaderSafeId,[targetBaseA]
+ test eax,eax
+ jz .done
+ invoke lstrcpyA,lcTargetBaseA,[targetBaseA]
+ mov eax,[targetKind]
+ mov [lcTargetKind],eax
+ mov byte [lcTargetA],0
+ cmp [targetKind],0
+ je .loadSrc
  stdcall LoaderSafeId,[targetVersion]
  test eax,eax
  jz .done
  invoke lstrcpyA,lcTargetA,[targetVersion]
+.loadSrc:
  stdcall LoaderChangeLoad,[rootPath],[id]
  test eax,eax
  jz .done
+ ; Reject true no-op (same base, same loader kind, and same loader version).
+ invoke lstrcmpA,lcTargetBaseA,lcBaseA
+ test eax,eax
+ jnz .changed
+ mov eax,[lcTargetKind]
+ cmp eax,[lcKind]
+ jne .changed
+ cmp eax,0
+ je .done
  invoke lstrcmpA,lcTargetA,lcVersionA
  test eax,eax
  jz .done
+.changed:
  cmp [engineCancel],0
  jne .done
  stdcall SetStatusA,lcMsgPreparing
- stdcall PHashFile,lcSourceJsonW,lcOldHashA
+ stdcall Sha1File,lcSourceJsonW,lcOldHashA
  test eax,eax
  jz .done
  stdcall VerifySha1,lcSourceJarW,lcBaseHashA
@@ -1224,20 +1561,21 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  invoke lstrcpyW,lcSavedJavaW,javaPath
  mov [switched],1
  invoke lstrcpyW,gameDir,lcRootW
- stdcall LdProfilePaths,lcBaseA,addr dir,lcBaseJsonW
+ ; Ensure target Minecraft base version exists and is verified in lcRootW.
+ stdcall LcEnsureBase,lcTargetBaseA
+ test eax,eax
+ jz .done
+ stdcall LdProfilePaths,lcTargetBaseA,addr dir,lcBaseJsonW
  test eax,eax
  jz .done
  stdcall VsDirectoryChain,addr dir,0
  test eax,eax
  jz .done
- stdcall LcPath,addr dir,lcBaseA,pJarW,lcBaseJarW
+ stdcall LcPath,addr dir,lcTargetBaseA,pJarW,lcBaseJarW
  stdcall VsRegularFile,lcBaseJsonW
  test eax,eax
  jz .done
  stdcall VsRegularFile,lcBaseJarW
- test eax,eax
- jz .done
- stdcall VerifySha1,lcBaseJarW,lcBaseHashA
  test eax,eax
  jz .done
  stdcall EReadFile,lcBaseJsonW
@@ -1257,23 +1595,30 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  stdcall VsString,[baseCtx],eax,addr version,128
  test eax,eax
  jz .done
- invoke lstrcmpA,addr version,lcBaseA
+ invoke lstrcmpA,addr version,lcTargetBaseA
  test eax,eax
  jnz .done
  stdcall JsonGet,[baseCtx],ebx,pDownloadsKey
  stdcall JsonGet,[baseCtx],eax,pClientKey
  stdcall JsonGet,[baseCtx],eax,pShaKey
- stdcall VsString,[baseCtx],eax,addr version,64
+ stdcall VsString,[baseCtx],eax,lcNewBaseHashA,64
  test eax,eax
  jz .done
- invoke lstrcmpiA,addr version,lcBaseHashA
+ stdcall VerifySha1,lcBaseJarW,lcNewBaseHashA
  test eax,eax
- jnz .done
+ jz .done
+ ; Check whether the client JAR actually needs to be swapped.
+ invoke lstrcmpiA,lcNewBaseHashA,lcBaseHashA
+ test eax,eax
+ jz .makeScratch
+ mov [needJarSwap],1
+ mov [beforeJarPtr],lcHistoryJarLeafA
+.makeScratch:
  stdcall LcCreateScratch
  test eax,eax
  jz .done
  invoke lstrcpyW,gameDir,lcScratchW
- stdcall LdProfilePaths,lcBaseA,addr dir,addr path
+ stdcall LdProfilePaths,lcTargetBaseA,addr dir,addr path
  test eax,eax
  jz .done
  stdcall EnsureDirectory,addr dir
@@ -1282,7 +1627,7 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  invoke CopyFileW,lcBaseJsonW,addr path,1
  test eax,eax
  jz .done
- stdcall LcPath,addr dir,lcBaseA,pJarW,addr path
+ stdcall LcPath,addr dir,lcTargetBaseA,pJarW,addr path
  invoke CopyFileW,lcBaseJarW,addr path,1
  test eax,eax
  jz .done
@@ -1290,7 +1635,11 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  je .javaReady
  invoke lstrcpyW,javaPath,lcRecord+VS_JAVA
 .javaReady:
- stdcall LoaderInstall,lcBaseA,[lcKind],lcTargetA,addr targetId
+ cinvoke wsprintfA,lcNativeNameA,lcNativeFormat,lcTagA
+ cmp [lcTargetKind],0
+ je .vanillaTarget
+ ; ---- Loader target: run LoaderInstall + ProfileMerge ----
+ stdcall LoaderInstall,lcTargetBaseA,[lcTargetKind],lcTargetA,addr targetId
  test eax,eax
  jz .done
  stdcall LdProfilePaths,addr targetId,addr dir,addr path
@@ -1310,47 +1659,52 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  test eax,eax
  jz .done
  mov [childCtx],eax
- stdcall LdValidateProfile,eax,lcBaseA,addr version
+ stdcall LdValidateProfile,eax,lcTargetBaseA,addr version
  test eax,eax
  jz .done
  invoke lstrcmpA,addr version,addr targetId
  test eax,eax
  jnz .done
- stdcall LcReadVersion,[childCtx],lcBaseA,addr version,addr detected
+ stdcall LcReadVersion,[childCtx],lcTargetBaseA,addr version,addr detected
  test eax,eax
  jz .done
  mov eax,[detected]
- cmp eax,[lcKind]
+ cmp eax,[lcTargetKind]
  jne .done
  invoke lstrcmpA,addr version,lcTargetA
  test eax,eax
  jnz .done
- cmp [lcKind],3
+ cmp [lcTargetKind],3
  jne .merge
  stdcall LcBuildRuntimeTable,[childCtx]
  test eax,eax
  jz .done
  mov [runtimeTable],eax
 .merge:
- ; Merge the raw installer child once, so parent arguments never accumulate.
  stdcall ProfileMerge,[baseCtx],[childCtx],lcSourceA
  test eax,eax
  jz .done
  mov [merged],eax
- cinvoke wsprintfA,lcNativeNameA,lcNativeFormat,lcTagA
  stdcall JsonParse,[merged]
  test eax,eax
  jz .done
  mov [mergedCtx],eax
- stdcall LcCheckProfile,eax,lcSourceA,lcBaseA,addr version
+ stdcall LcCheckProfile,eax,lcSourceA,lcTargetBaseA,addr version
  test eax,eax
  jz .done
- invoke lstrcmpiA,addr version,lcBaseHashA
+ invoke lstrcmpiA,addr version,lcNewBaseHashA
  test eax,eax
  jnz .done
- stdcall LcStamp,[mergedCtx],lcNativeNameA,[runtimeTable]
+ stdcall LcStampEx,[mergedCtx],lcNativeNameA,[runtimeTable],0,0,[beforeJarPtr]
  test eax,eax
  jz .done
+ jmp .stampedReady
+.vanillaTarget:
+ ; ---- Vanilla target: stamp base JSON directly with lcSourceA + offsetBase ----
+ stdcall LcStampEx,[baseCtx],lcNativeNameA,0,lcSourceA,lcTargetBaseA,[beforeJarPtr]
+ test eax,eax
+ jz .done
+.stampedReady:
  mov [stamped],eax
  stdcall JsonParse,eax
  test eax,eax
@@ -1358,11 +1712,11 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  mov [stampedCtx],eax
  ; EInstallLibraries is confined to scratch, including native extraction.
  stdcall ECleanup
- mov eax,[mergedCtx]
+ mov eax,[stampedCtx]
  mov [eMeta],eax
  stdcall JsonRoot,eax
  mov [eRoot],eax
- stdcall LcLibraries,[mergedCtx],2
+ stdcall LcLibraries,[stampedCtx],2
  test eax,eax
  jz .releaseEngine
  stdcall LdProfilePaths,lcSourceA,addr dir,addr path
@@ -1381,7 +1735,7 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  invoke lstrcpyW,lcNativeStageW,eNativePath
  mov [eMeta],0
  mov [eRoot],0
- stdcall LcLibraries,[mergedCtx],1
+ stdcall LcLibraries,[stampedCtx],1
  test eax,eax
  jz .done
  stdcall LcPromoteRuntime,[stampedCtx]
@@ -1399,6 +1753,12 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  invoke MoveFileExW,lcNativeStageW,lcNativeTargetW,8
  test eax,eax
  jz .done
+ cmp [needJarSwap],0
+ je .publishJson
+ stdcall LcSwapJar,lcBaseJarW,lcNewBaseHashA
+ test eax,eax
+ jz .done
+.publishJson:
  stdcall LcPublish,[stamped]
  mov [lcResult],eax
  jmp .done
@@ -1410,6 +1770,10 @@ proc LoaderChangeApply uses ebx esi edi,rootPath,id,targetVersion
  je .free
  invoke lstrcpyW,gameDir,lcSavedRootW
  invoke lstrcpyW,javaPath,lcSavedJavaW
+ cmp word [lcScratchW],0
+ je .free
+ stdcall LcDeleteTree,lcScratchW,0
+ mov word [lcScratchW],0
 .free:
  stdcall JsonFree,[baseCtx]
  stdcall JsonFree,[childCtx]
@@ -1446,6 +1810,9 @@ proc LoaderChangeRestore uses ebx,rootPath,id
   stamped dd ?
   root dd ?
   kind dd ?
+  needJarSwap dd ?
+  beforeJarPtr dd ?
+  backupHash rb 64
   version rb 128
   wide rw 128
   path rw 2048
@@ -1453,6 +1820,8 @@ proc LoaderChangeRestore uses ebx,rootPath,id
  mov [text],0
  mov [ctx],0
  mov [stamped],0
+ mov [needJarSwap],0
+ mov [beforeJarPtr],0
  mov [lcResult],0
  mov [lcFailureReason],0
  stdcall LoaderChangeLoad,[rootPath],[id]
@@ -1472,18 +1841,23 @@ proc LoaderChangeRestore uses ebx,rootPath,id
  test eax,eax
  jz .done
  mov [ctx],eax
- stdcall LcCheckProfile,eax,lcSourceA,lcBaseA,addr version
+ stdcall LcCheckProfile,eax,lcSourceA,lcBackupBaseA,addr backupHash
  test eax,eax
  jz .done
- invoke lstrcmpiA,addr version,lcBaseHashA
+ invoke lstrcmpiA,addr backupHash,lcBaseHashA
  test eax,eax
- jnz .done
- stdcall LcReadVersion,[ctx],lcBaseA,addr version,addr kind
+ jz .sameJar
+ cmp word [lcBackupJarW],0
+ je .done
+ stdcall VerifySha1,lcBackupJarW,addr backupHash
  test eax,eax
  jz .done
- mov eax,[kind]
- cmp eax,[lcKind]
- jne .done
+ mov [needJarSwap],1
+ mov [beforeJarPtr],lcHistoryJarLeafA
+.sameJar:
+ stdcall LcReadVersion,[ctx],lcBackupBaseA,addr version,addr kind
+ test eax,eax
+ jz .done
  stdcall LcLibraries,[ctx],0
  test eax,eax
  jz .done
@@ -1509,18 +1883,29 @@ proc LoaderChangeRestore uses ebx,rootPath,id
 .defaultNative:
  invoke lstrcpyW,addr path,lcProfileW
  invoke lstrcatW,addr path,eNativesSuffix
+ stdcall VsDirectoryChain,addr path,1
+ test eax,eax
+ jz .done
+ jmp .nativeReady
 .native:
  stdcall VsDirectoryChain,addr path,0
  test eax,eax
  jz .done
- stdcall PHashFile,lcSourceJsonW,lcOldHashA
+.nativeReady:
+ stdcall Sha1File,lcSourceJsonW,lcOldHashA
  test eax,eax
  jz .done
  stdcall LcTag
- stdcall LcStamp,[ctx],0,0
+ stdcall LcStampEx,[ctx],0,0,0,0,[beforeJarPtr]
  test eax,eax
  jz .done
  mov [stamped],eax
+ cmp [needJarSwap],0
+ je .publishRestore
+ stdcall LcSwapJar,lcBackupJarW,addr backupHash
+ test eax,eax
+ jz .done
+.publishRestore:
  stdcall LcPublish,[stamped]
  mov [lcResult],eax
 .done:

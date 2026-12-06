@@ -43,7 +43,7 @@ proc PkReadMcbbs uses ebx esi edi,root
  stdcall JsonGet,[pkContext],[root],pkKeyAddons
  mov [list],eax
  stdcall JsonCount,[pkContext],eax
- cmp eax,2
+ cmp eax,32
  ja .bad
  mov [count],eax
  xor esi,esi
@@ -58,18 +58,21 @@ proc PkReadMcbbs uses ebx esi edi,root
  jz .bad
  xor ebx,ebx
 .id:
- invoke lstrcmpA,pkValue,dword [pkBbsIds+ebx*4]
+ invoke lstrcmpiA,pkValue,dword [pkBbsIds+ebx*4]
  test eax,eax
  jz .version
  inc ebx
  cmp ebx,5
  jb .id
- jmp .bad
+ ; Ignore informational/optional addons (e.g. optifine, fabric-api) instead of failing.
+ jmp .nextComp
 .version:
  mov edi,pkBase
  test ebx,ebx
  jz .read
  mov edi,pkLoader
+ cmp [pkLoaderKind],0
+ jne .bad
  mov [pkLoaderKind],ebx
 .read:
  cmp byte [edi],0
@@ -81,11 +84,20 @@ proc PkReadMcbbs uses ebx esi edi,root
  stdcall LoaderSafeId,edi
  test eax,eax
  jz .bad
+.nextComp:
  inc esi
  jmp .component
 .files:
  cmp byte [pkBase],0
  je .bad
+ ; Strip redundant "<mcVersion>-" prefix from Forge/NeoForge version if present.
+ cmp [pkLoaderKind],2
+ je .stripLoader
+ cmp [pkLoaderKind],3
+ jne .readFiles
+.stripLoader:
+ stdcall PkStripForgePrefix,pkBase,pkLoader
+.readFiles:
  stdcall JsonGet,[pkContext],[root],pkKeyFiles
  test eax,eax
  jz .good
@@ -106,9 +118,17 @@ proc PkReadMcbbs uses ebx esi edi,root
  stdcall PkString,[pkContext],eax,pkValue,4096
  test eax,eax
  jz .bad
- invoke lstrcmpA,pkValue,pkCurse
+ invoke lstrcmpiA,pkValue,pkCurse
  test eax,eax
  jnz .embedded
+ ; Respect optional required=false on CurseForge entries inside MCBBS manifests.
+ stdcall JsonGet,[pkContext],[item],pkKeyRequired
+ test eax,eax
+ jz .addCurse
+ stdcall JsonBool,[pkContext],eax
+ test eax,eax
+ jz .next
+.addCurse:
  cmp [pkFileCount],PK_FMAX
  jae .bad
  stdcall PkAddCfFile,[item]
@@ -116,16 +136,22 @@ proc PkReadMcbbs uses ebx esi edi,root
  jz .bad
  jmp .next
 .embedded:
- invoke lstrcmpA,pkValue,pkAddon
+ invoke lstrcmpiA,pkValue,pkAddon
  test eax,eax
- jnz .bad
+ jnz .next
  stdcall JsonGet,[pkContext],[item],pkKeyPath
- stdcall PkString,[pkContext],eax,pkValue2,512
+ stdcall PkString,[pkContext],eax,pkValue,512
  test eax,eax
  jz .bad
- stdcall PkPayloadSafe,pkValue2
+ stdcall PkNormalizeRelPath,pkValue,pkValue2,512
  test eax,eax
  jz .bad
+ stdcall PkSafePath,pkValue2,0
+ test eax,eax
+ jz .bad
+ stdcall PkIsOwnedPath,pkValue2
+ test eax,eax
+ jnz .next
  invoke lstrcpyA,pkValue,pkArchivePrefix
  stdcall ModAppend,pkValue,4096,peOverridePrefix
  stdcall ModAppend,pkValue,4096,pkValue2
@@ -133,24 +159,21 @@ proc PkReadMcbbs uses ebx esi edi,root
  cmp eax,-1
  je .bad
  mov ebx,eax
- ; Require the same spelling used by the indexed override copier.
- invoke lstrlenW,pkWide
- lea ecx,[eax+1]
- imul esi,ebx,PK_ZSIZE
- add esi,pkZipRecords
- mov edi,pkWide
- repe cmpsw
- jne .bad
  cmp dword [pkAddonHashes+ebx*4],0
- jne .bad
+ jne .next
  stdcall JsonGet,[pkContext],[item],pkAddonHash
+ test eax,eax
+ jz .next
  mov [pkAddonHashes+ebx*4],eax
  stdcall PkString,[pkContext],eax,pkValue,41
  test eax,eax
- jz .bad
+ jz .clearHash
  stdcall ModIsSha1,pkValue
  test eax,eax
  jz .bad
+ jmp .next
+.clearHash:
+ mov dword [pkAddonHashes+ebx*4],0
 .next:
  stdcall JsonNext,[pkContext],[item]
  mov [item],eax
@@ -171,16 +194,16 @@ proc PkVerifyAddons uses ebx esi
  jae .good
  cmp [engineCancel],0
  jne .bad
+ cmp [modCancel],0
+ jne .bad
  mov eax,[pkAddonHashes+ebx*4]
  test eax,eax
  jz .next
  stdcall PkString,[pkContext],eax,pkValue,41
- imul esi,ebx,PK_ZSIZE
- add esi,pkZipRecords
- invoke lstrcpyW,pkPath,pkExtract
- invoke lstrcatW,pkPath,pkSlash
- invoke lstrcatW,pkPath,esi
- stdcall VerifySha1,pkPath,pkValue
+ test eax,eax
+ jz .bad
+ ; Stream-verify SHA-1 directly from the ZIP archive without disk duplication.
+ stdcall PzVerifyEntrySha1,ebx,pkValue
  test eax,eax
  jz .bad
 .next:

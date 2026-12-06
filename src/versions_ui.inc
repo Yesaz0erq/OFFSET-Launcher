@@ -58,7 +58,7 @@ proc CreateVersionControls uses esi
     stdcall NewControl,comboClass,CBS_DROPDOWNLIST+WS_VSCROLL,305,728,380,332,240
     mov [hVLoaderVersion],eax
     mov [vUiControls+16],eax
-    stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,306,272,205,794,330
+    stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,306,264,224,210,336
     mov [hVInstalled],eax
     mov [vUiControls+20],eax
     stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,307,272,205,794,330
@@ -88,10 +88,11 @@ proc EnableVersionControls uses esi,enabled
 endp
 
 proc ShowVersionControls
-    cmp [versionTab],1
+    cmp [versionTab],0
     je .installed
     cmp [versionTab],2
     je .queue
+    stdcall HideVersionPageControls
     invoke ShowWindow,[hVCFilter],SW_SHOW
     invoke ShowWindow,[hVCQuery],SW_SHOW
     invoke ShowWindow,[hVCList],SW_SHOW
@@ -110,10 +111,58 @@ proc ShowVersionControls
 .installed:
     stdcall VersionFillInstalled
     invoke ShowWindow,[hVInstalled],SW_SHOW
+    stdcall VersionHubEnsureSelection
+    stdcall ShowVersionPageControls
     ret
 .queue:
+    stdcall HideVersionPageControls
     stdcall VersionFillQueue
     invoke ShowWindow,[hVQueue],SW_SHOW
+.done:
+    ret
+endp
+
+; Keep a valid installed version highlighted in the left list and loaded on the right.
+proc VersionHubEnsureSelection uses ebx
+    local idx:DWORD,cnt:DWORD,wantW[128]:WORD
+    invoke SendMessageW,[hVInstalled],LB_GETCOUNT,0,0
+    mov [cnt],eax
+    test eax,eax
+    jz .none
+    ; Prefer currently open vmIdA if still present, else selectedVersion, else index 0.
+    mov [idx],-1
+    cmp [vmActive],1
+    jne .tryHome
+    invoke MultiByteToWideChar,65001,0,vmIdA,-1,addr wantW,128
+    invoke SendMessageW,[hVInstalled],LB_FINDSTRINGEXACT,-1,addr wantW
+    cmp eax,LB_ERR
+    je .tryHome
+    mov [idx],eax
+    jmp .apply
+.tryHome:
+    invoke MultiByteToWideChar,65001,0,selectedVersion,-1,addr wantW,128
+    invoke SendMessageW,[hVInstalled],LB_FINDSTRINGEXACT,-1,addr wantW
+    cmp eax,LB_ERR
+    je .first
+    mov [idx],eax
+    jmp .apply
+.first:
+    mov [idx],0
+.apply:
+    invoke SendMessageW,[hVInstalled],LB_SETCURSEL,[idx],0
+    invoke SendMessageW,[hVInstalled],LB_GETTEXT,[idx],vUiText
+    invoke WideCharToMultiByte,65001,0,vUiText,-1,vUiTarget,128,0,0
+    cmp [vmActive],1
+    jne .loadNew
+    invoke lstrcmpA,vmIdA,vUiTarget
+    test eax,eax
+    jz .done
+.loadNew:
+    stdcall VersionHubSelect,gameDir,vUiTarget
+    ret
+.none:
+    mov [vmActive],0
+    stdcall HideVersionPageControls
 .done:
     ret
 endp
@@ -621,7 +670,7 @@ proc VersionRequestRemoval uses ebx,root,nameW
  jz .failed
  stdcall HideVersionPageControls
  mov [vmActive],0
- mov [versionTab],1
+ mov [versionTab],0
  stdcall ShowVersionControls
  mov [changed],0
  invoke GetWindowTextW,[hVersion],addr current,128
@@ -673,8 +722,8 @@ endp
 proc PaintVersionManager uses ebx,dc
     stdcall PageHeader,eyebrowVersions,sVersionHeading,2
     cinvoke wsprintfW,vUiText,sVTasksTab,[versionQueueCount]
-    mov [segLabels],sVDownloadTab
-    mov [segLabels+4],sVInstalledTab
+    mov [segLabels],sVInstalledTab
+    mov [segLabels+4],sVDownloadTab
     mov [segLabels+8],vUiText
     stdcall Segmented,252,124,450,42,3,2,segLabels,[versionTab],[fBody]
     mov eax,sRefresh
@@ -683,10 +732,11 @@ proc PaintVersionManager uses ebx,dc
     mov eax,sVCancel
 .refresh:
     stdcall Button,[dc],eax,916,124,172,42,0
-    cmp [versionTab],1
+    cmp [versionTab],0
     je .installed
     cmp [versionTab],2
     je .queue
+    ; Tab 1: Download new MC + Loader
     stdcall Card,252,185,434,426,18
     stdcall Field,428,194,240,36,[hVCQuery]
     stdcall LineA,272,240,666,240,A_DIVIDER,10
@@ -709,13 +759,15 @@ proc PaintVersionManager uses ebx,dc
     stdcall Button,[dc],sVDownloadNow,728,529,332,52,1
     jmp .footer
 .installed:
-    stdcall Card,252,185,836,426,18
-    stdcall CornerTicks,252,185,836,426,[themeCrossARGB]
-    stdcall LineA,272,550,1066,550,A_DIVIDER,10
-    stdcall Button,[dc],sVSetCurrent,280,563,182,40,1
-    stdcall Button,[dc],sVOpenVersion,478,563,182,40,0
-    stdcall Button,[dc],sVmManage,676,563,182,40,0
-    stdcall Button,[dc],sVTrash,874,563,182,40,0
+    ; Tab 0: Unified Master-Detail Version Hub
+    ; Left Installed List Card (252, 185, 234, 476)
+    stdcall Card,252,185,234,476,18
+    stdcall Text,[dc],sVInstalledTab,266,196,206,22,[fBodyStrong],C_INK
+    stdcall Button,[dc],sVSetCurrent,264,570,100,36,0
+    stdcall Button,[dc],sVTrash,374,570,100,36,0
+    stdcall Button,[dc],sVmDownloadNew,264,614,210,36,0
+    ; Right Integrated Workspace (498, 185, 590, 476)
+    stdcall PaintVersionPage,[dc]
     jmp .footer
 .queue:
     stdcall Card,252,185,836,426,18
@@ -737,20 +789,39 @@ proc ClickVersionManager uses ebx esi edi,x,y
     cmp [y],124
     jb .done
     cmp [y],166
-    ja .done
+    ja .busyRight
     cmp [x],252
     jb .done
     cmp [x],702
     jb .tabs
-    cmp [y],124
-    jb .done
-    cmp [y],166
-    ja .done
     cmp [x],916
     jb .done
     cmp [x],1088
     ja .done
     mov [engineCancel],1
+    mov [modCancel],1
+    mov [authCancel],1
+    jmp .done
+.busyRight:
+    cmp [versionTab],0
+    jne .done
+    cmp [x],498
+    jae .busyHubRight
+    ; "+ Download new version" tab shortcut remains clickable while loading.
+    cmp [x],264
+    jb .done
+    cmp [x],474
+    ja .done
+    cmp [y],614
+    jb .done
+    cmp [y],650
+    ja .done
+    mov [versionTab],1
+    stdcall StartTransition
+    stdcall SyncPage
+    jmp .done
+.busyHubRight:
+    stdcall ClickVersionPage,[x],[y]
     jmp .done
 .tabs:
     cmp [y],124
@@ -777,22 +848,28 @@ proc ClickVersionManager uses ebx esi edi,x,y
     jb .done
     cmp [x],1088
     ja .done
-    cmp [versionTab],0
+    cmp [versionTab],1
     jne .refreshLocal
     mov [versionUiAction],1
     stdcall StartWorker,VersionWorker
     jmp .done
 .refreshLocal:
     stdcall VersionFillInstalled
+    stdcall VersionHubEnsureSelection
     stdcall VersionFillQueue
-    jmp .done
+    stdcall HideVersionPageControls
+    cmp [versionTab],0
+    jne .paint
+    stdcall ShowVersionPageControls
+    jmp .paint
 .body:
     cmp [busy],0
     jne .done
-    cmp [versionTab],1
+    cmp [versionTab],0
     je .installed
     cmp [versionTab],2
     je .queue
+    ; Tab 1: Download new version
     cmp [x],728
     jb .done
     cmp [x],1060
@@ -814,43 +891,38 @@ proc ClickVersionManager uses ebx esi edi,x,y
     stdcall VersionAddSelected
     jmp .done
 .installed:
-    cmp [y],563
+    ; Right workspace clicks (x >= 498)
+    cmp [x],498
+    jb .leftPanel
+    stdcall ClickVersionPage,[x],[y]
+    jmp .done
+.leftPanel:
+    ; Left buttons: Set Current (264..364, 570..606), Trash (374..474, 570..606), Download New (264..474, 614..650)
+    cmp [x],264
     jb .done
-    cmp [y],603
+    cmp [x],474
     ja .done
-    cmp [x],280
+    cmp [y],570
     jb .done
-    cmp [x],462
+    cmp [y],606
+    jbe .leftRow1
+    cmp [y],614
+    jb .done
+    cmp [y],650
+    ja .done
+    mov [versionTab],1
+    stdcall StartTransition
+    stdcall SyncPage
+    jmp .done
+.leftRow1:
+    cmp [x],364
     jbe .selectCurrent
-    cmp [x],478
+    cmp [x],374
     jb .done
-    cmp [x],660
-    jbe .openVersion
-    cmp [x],676
-    jb .done
-    cmp [x],858
-    jbe .manage
-    cmp [x],874
-    jb .done
-    cmp [x],1056
-    ja .done
     stdcall VersionInstalledTarget
     test eax,eax
     jz .done
     stdcall VersionRequestRemoval,gameDir,vUiText
-    jmp .done
-.manage:
-    stdcall OpenInstalledVersionPage
-    jmp .done
-.openVersion:
-    stdcall VersionInstalledTarget
-    test eax,eax
-    jz .done
-    invoke lstrcpyW,textBuffer,gameDir
-    invoke lstrcatW,textBuffer,eVersions
-    invoke MultiByteToWideChar,65001,0,vUiTarget,-1,vUiText,512
-    invoke lstrcatW,textBuffer,vUiText
-    invoke ShellExecuteW,[hWnd],openVerb,textBuffer,0,0,SW_SHOWNORMAL
     jmp .done
 .selectCurrent:
     stdcall VersionInstalledTarget
@@ -858,6 +930,7 @@ proc ClickVersionManager uses ebx esi edi,x,y
     jz .done
     invoke lstrcpyA,selectedVersion,vUiTarget
     stdcall ShowHomeVersion
+    stdcall RefreshHomeVersionSettings
     stdcall VersionStatusW,sVCurrentSet
     jmp .done
 .queue:

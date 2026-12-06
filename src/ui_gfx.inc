@@ -20,7 +20,7 @@ NAV_TOP = 128
 NAV_STEP = 44
 NAV_H = 36
 HOT_CAPACITY = 64
-ANIM_SLOTS = 11
+ANIM_SLOTS = 15
 TRANSITION_MS = 300
 HERO_MS = 1100
 
@@ -276,10 +276,33 @@ proc RRPath uses ebx esi edi,x,y,w,h,r,inset10
     sub eax,ecx
     stdcall FL,eax
     mov [fh],eax
-    cmp [themeStyle],STYLE_MINECRAFT
+    mov eax,[themeStyle]
+    cmp eax,STYLE_MINECRAFT
     je .rect
+    ; Per-theme corner radius clamping (Blueprint & Twilight keep full smooth radius).
+    mov edx,[r]
+    cmp eax,STYLE_CREATE
+    jne .chkMekRad
+    cmp edx,6
+    jle .radClamped
+    mov edx,6
+    jmp .radClamped
+.chkMekRad:
+    cmp eax,STYLE_MEKANISM
+    jne .chkAe2Rad
+    cmp edx,4
+    jle .radClamped
+    mov edx,4
+    jmp .radClamped
+.chkAe2Rad:
+    cmp eax,STYLE_AE2
+    jne .radClamped
+    cmp edx,10
+    jle .radClamped
+    mov edx,10
+.radClamped:
     ; clamp radius to half the shorter side
-    mov eax,[r]
+    mov eax,edx
     mov ecx,[w]
     shr ecx,1
     cmp eax,ecx
@@ -652,11 +675,23 @@ endp
 
 ; ---------------------------------------------------------------- composites
 proc Shadow uses ebx esi,x,y,w,h,r
-    cmp [themeStyle],STYLE_MINECRAFT
-    jne .soft
+    mov eax,[themeStyle]
+    cmp eax,STYLE_MINECRAFT
+    je .blockShadow
+    cmp eax,STYLE_CREATE
+    je .machinedShadow
+    cmp eax,STYLE_MEKANISM
+    je .machinedShadow
+    jmp .soft
+.blockShadow:
+    mov eax,[y]
+    add eax,3
+    stdcall FillRR,[x],eax,[w],[h],0,2A000000h
+    ret
+.machinedShadow:
     mov eax,[y]
     add eax,2
-    stdcall FillRR,[x],eax,[w],[h],0,25000000h
+    stdcall FillRR,[x],eax,[w],[h],[r],18000000h
     ret
 .soft:
     mov eax,[x]
@@ -679,23 +714,81 @@ proc Shadow uses ebx esi,x,y,w,h,r
     ret
 endp
 
-; White card with soft shadow and hairline.
+; Card with theme-tuned shadow, surface fill, border, and tactile edge details.
 proc Card uses ebx esi,x,y,w,h,r
     stdcall Shadow,[x],[y],[w],[h],[r]
     stdcall FillRR,[x],[y],[w],[h],[r],A_CARD
+    cmp [themeStyle],STYLE_MINECRAFT
+    jne .chkCreateCard
+    ; Tactile Minecraft stone/panel top specular highlight + bottom inner shade.
+    mov eax,[x]
+    inc eax
+    mov ecx,[y]
+    inc ecx
+    mov edx,[w]
+    sub edx,2
+    stdcall FillRR,eax,ecx,edx,2,0,[themeCardTopHi]
+    mov eax,[x]
+    inc eax
+    mov ecx,[y]
+    add ecx,[h]
+    sub ecx,3
+    mov edx,[w]
+    sub edx,2
+    stdcall FillRR,eax,ecx,edx,2,0,14000000h
+    jmp .cardBorder
+.chkCreateCard:
+    cmp [themeStyle],STYLE_CREATE
+    jne .cardBorder
+    ; Subtle Create brass corner rivets on medium/large cards.
+    cmp [w],120
+    jb .cardBorder
+    cmp [h],60
+    jb .cardBorder
+    mov eax,[x]
+    add eax,7
+    mov ecx,[y]
+    add ecx,7
+    stdcall FillRR,eax,ecx,3,3,0,[themeCrossARGB]
+    mov eax,[x]
+    add eax,[w]
+    sub eax,10
+    mov ecx,[y]
+    add ecx,7
+    stdcall FillRR,eax,ecx,3,3,0,[themeCrossARGB]
+    mov eax,[x]
+    add eax,7
+    mov ecx,[y]
+    add ecx,[h]
+    sub ecx,10
+    stdcall FillRR,eax,ecx,3,3,0,[themeCrossARGB]
+    mov eax,[x]
+    add eax,[w]
+    sub eax,10
+    mov ecx,[y]
+    add ecx,[h]
+    sub ecx,10
+    stdcall FillRR,eax,ecx,3,3,0,[themeCrossARGB]
+.cardBorder:
     stdcall StrokeRR,[x],[y],[w],[h],[r],A_HAIRLINE,10
     ret
 endp
 
 
-; Blueprint registration ticks just outside the four corners of a box.
+; Technical registration ticks outside box corners (Blueprint, Mekanism, AE2).
 proc CornerTicks x,y,w,h,argb
     locals
         x2 dd ?
         y2 dd ?
     endl
-    cmp [themeStyle],STYLE_MINECRAFT
-    je .done
+    mov eax,[themeStyle]
+    cmp eax,STYLE_BLUEPRINT
+    je .drawTicks
+    cmp eax,STYLE_MEKANISM
+    je .drawTicks
+    cmp eax,STYLE_AE2
+    jne .done
+.drawTicks:
     mov eax,[x]
     add eax,[w]
     mov [x2],eax
@@ -1149,8 +1242,21 @@ proc PaintBackdrop uses ebx esi edi
     stdcall GfxBegin,[bgDC]
     invoke GdipSetPixelOffsetMode,[gfx],4
     stdcall FillRR,0,0,1120,760,0,[themeCanvasARGB]
-    cmp [themeStyle],STYLE_BLUEPRINT
-    jne .finish
+    mov eax,[themeStyle]
+    cmp eax,STYLE_BLUEPRINT
+    je .blueprintBg
+    cmp eax,STYLE_MINECRAFT
+    je .minecraftBg
+    cmp eax,STYLE_CREATE
+    je .createBg
+    cmp eax,STYLE_TWILIGHT
+    je .twilightBg
+    cmp eax,STYLE_MEKANISM
+    je .mekanismBg
+    cmp eax,STYLE_AE2
+    je .ae2Bg
+    jmp .finish
+.blueprintBg:
     ; dot grid, every 24 units, with crosshair marks every 96
     mov esi,20
 .col:
@@ -1188,6 +1294,144 @@ proc PaintBackdrop uses ebx esi edi
     add esi,24
     cmp esi,1120
     jb .col
+    jmp .finish
+.minecraftBg:
+    ; Subtle 32px pixel-block drafting lines across the Overworld canvas.
+    stdcall WithAlpha,[themeDotARGB],105
+    mov ebx,eax
+    mov esi,252
+.mcV:
+    stdcall LineA,esi,0,esi,760,ebx,10
+    add esi,32
+    cmp esi,1120
+    jb .mcV
+    mov edi,32
+.mcH:
+    stdcall LineA,220,edi,1120,edi,ebx,10
+    add edi,32
+    cmp edi,760
+    jb .mcH
+    jmp .finish
+.createBg:
+    ; Subtle 48px workshop lines + brass rivet crosshairs every 96px.
+    stdcall WithAlpha,[themeDotARGB],100
+    mov ebx,eax
+    mov esi,268
+.crV:
+    stdcall LineA,esi,0,esi,760,ebx,10
+    add esi,48
+    cmp esi,1120
+    jb .crV
+    mov edi,48
+.crH:
+    stdcall LineA,220,edi,1120,edi,ebx,10
+    add edi,48
+    cmp edi,760
+    jb .crH
+    stdcall WithAlpha,[themeCrossARGB],120
+    mov ebx,eax
+    mov esi,268
+.crCol:
+    mov edi,48
+.crRow:
+    lea eax,[esi-2]
+    lea ecx,[edi-2]
+    stdcall FillRR,eax,ecx,4,4,0,ebx
+    add edi,96
+    cmp edi,760
+    jb .crRow
+    add esi,96
+    cmp esi,1120
+    jb .crCol
+    jmp .finish
+.twilightBg:
+    ; Gentle scattered firefly motes drifting over the misty twilight canvas.
+    stdcall WithAlpha,[themeCrossARGB],90
+    mov ebx,eax
+    mov esi,264
+.twCol:
+    mov edi,44
+.twRow:
+    mov eax,esi
+    imul eax,37
+    add eax,edi
+    and eax,31
+    add eax,esi
+    mov ecx,eax
+    mov eax,edi
+    imul eax,19
+    add eax,esi
+    and eax,23
+    add eax,edi
+    stdcall FillCircle,ecx,eax,2,ebx
+    add edi,108
+    cmp edi,740
+    jb .twRow
+    add esi,116
+    cmp esi,1100
+    jb .twCol
+    jmp .finish
+.mekanismBg:
+    ; Crisp 32px industrial telemetry grid + tiny osmium-cyan node squares every 96px.
+    stdcall WithAlpha,[themeDotARGB],115
+    mov ebx,eax
+    mov esi,252
+.mkV:
+    stdcall LineA,esi,0,esi,760,ebx,10
+    add esi,32
+    cmp esi,1120
+    jb .mkV
+    mov edi,32
+.mkH:
+    stdcall LineA,220,edi,1120,edi,ebx,10
+    add edi,32
+    cmp edi,760
+    jb .mkH
+    stdcall WithAlpha,[themeCrossARGB],130
+    mov ebx,eax
+    mov esi,252
+.mkCol:
+    mov edi,32
+.mkRow:
+    lea eax,[esi-2]
+    lea ecx,[edi-2]
+    stdcall FillRR,eax,ecx,4,4,0,ebx
+    add edi,96
+    cmp edi,760
+    jb .mkRow
+    add esi,96
+    cmp esi,1120
+    jb .mkCol
+    jmp .finish
+.ae2Bg:
+    ; Clean 48px ME network channel grid with subtle fluix bus intersection nodes.
+    stdcall WithAlpha,[themeDotARGB],110
+    mov ebx,eax
+    mov esi,268
+.aeV:
+    stdcall LineA,esi,0,esi,760,ebx,10
+    add esi,48
+    cmp esi,1120
+    jb .aeV
+    mov edi,48
+.aeH:
+    stdcall LineA,220,edi,1120,edi,ebx,10
+    add edi,48
+    cmp edi,760
+    jb .aeH
+    stdcall WithAlpha,[themeCrossARGB],130
+    mov ebx,eax
+    mov esi,268
+.aeCol:
+    mov edi,48
+.aeRow:
+    stdcall FillCircle,esi,edi,2,ebx
+    add edi,96
+    cmp edi,760
+    jb .aeRow
+    add esi,96
+    cmp esi,1120
+    jb .aeCol
 .finish:
     stdcall GfxEnd
     pop eax

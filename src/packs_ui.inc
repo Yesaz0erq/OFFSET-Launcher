@@ -6,14 +6,17 @@ packUiResult dd 0
 packLocalCount dd 0
 hPackQuery dd 0
 hPackGame dd 0
+hPackLoader dd 0
 hPackProjects dd 0
 hPackFiles dd 0
 hPackLocal dd 0
 hPackImportFolder dd 0
 packImportReady dd 0
 packImportFormat dd 0
+packTempSkip dd 0
+packRetryAction dd 0
 packImportCountsW rw 128
-packUiControls dd 6 dup(0)
+packUiControls dd 7 dup(0)
 packKeyName db 'name',0
 packKeyVersion db 'version',0
 packKeyComplete db 'complete',0
@@ -25,6 +28,11 @@ packBackslash du '\',0
 packIdentityFmt du '%u-%s-%s',0
 packImportPrefix du 'import-',0
 packImportNumbered du '%s (%u)',0
+packCfFileUrlFmt du 'https://www.curseforge.com/projects/%u/files/%u',0
+packCfProjUrlFmt du 'https://www.curseforge.com/projects/%u',0
+packModsSubW du '\mods',0
+packBulletFmtW du 2022h,' %s',13,10,0
+packMoreFmtW du '... (+%u)',13,10,0
 packMrExt du '.mrpack',0
 packCfExt du '.zip',0
 packFileFilter du 'Modrinth / CurseForge / Prism / MultiMC / MCBBS (*.mrpack;*.zip)',0,'*.mrpack;*.zip',0,'All files',0,'*.*',0,0
@@ -50,6 +58,9 @@ packImportHashA rb 41
 packImportNameW rw 256
 packImportVersionW rw 384
 packImportFolderW rw 128
+packBlockedPromptW rw 4096
+packBlockedListW rw 2048
+packBlockedLineW rw 384
 packLocalNames rw 256*128
 packLocalDirs rw 1024*128
 packLocalVersions rb 128*128
@@ -78,30 +89,45 @@ proc PackUiInit uses esi edi
 .suffix:
  mov word [edi],0
  invoke lstrcpyW,packCacheRoot,packRoot
+ invoke lstrcpyW,packExtraModsRoot,packRoot
+ invoke lstrcatW,packExtraModsRoot,pkExtraModsSuffix
+ stdcall EnsureDirectory,packExtraModsRoot
  invoke lstrcatW,packRoot,packInstancesSuffix
  invoke lstrcatW,packCacheRoot,packCacheSuffix
  ret
 .invalid:
  mov word [packRoot],0
  mov word [packCacheRoot],0
+ mov word [packExtraModsRoot],0
  ret
 endp
 proc CreatePackControls uses esi
  stdcall PackUiInit
- stdcall NewControl,editClass,ES_AUTOHSCROLL,401,288,215,490,26
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,401,288,217,346,24
  mov [hPackQuery],eax
  mov [packUiControls],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,120,0
  invoke SendMessageW,eax,1501h,0,sPackQueryCue
- stdcall NewControl,editClass,ES_AUTOHSCROLL,402,810,215,244,26
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,402,664,217,102,24
  mov [hPackGame],eax
  mov [packUiControls+4],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,48,0
  invoke SendMessageW,eax,1501h,0,sPackGameCue
- stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,404,272,336,386,252
+ stdcall NewControl,comboClass,CBS_DROPDOWNLIST+WS_VSCROLL,403,786,215,128,180
+ mov [hPackLoader],eax
+ mov [packUiControls+24],eax
+ invoke SendMessageW,eax,CB_ADDSTRING,0,sPackLoaderAll
+ xor esi,esi
+.pkLoaders:
+ invoke SendMessageA,[hPackLoader],CB_ADDSTRING,0,dword [modLoaderNames+esi*4]
+ inc esi
+ cmp esi,4
+ jb .pkLoaders
+ invoke SendMessageW,[hPackLoader],CB_SETCURSEL,0,0
+ stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,404,272,300,386,290
  mov [hPackProjects],eax
  mov [packUiControls+8],eax
- stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,405,700,336,366,252
+ stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,405,700,300,366,290
  mov [hPackFiles],eax
  mov [packUiControls+12],eax
  stdcall NewControl,listClass,LBS_NOTIFY+LBS_NOINTEGRALHEIGHT+WS_VSCROLL,406,272,250,794,292
@@ -119,7 +145,7 @@ proc HidePackControls uses esi
 .loop:
  invoke ShowWindow,dword [packUiControls+esi*4],SW_HIDE
  inc esi
- cmp esi,6
+ cmp esi,7
  jb .loop
  stdcall HidePackExportControls
  ret
@@ -129,7 +155,7 @@ proc EnablePackControls uses esi,enabled
 .loop:
  invoke EnableWindow,dword [packUiControls+esi*4],[enabled]
  inc esi
- cmp esi,6
+ cmp esi,7
  jb .loop
  stdcall EnablePackExportControls,[enabled]
  ret
@@ -141,6 +167,7 @@ proc ShowPackControls
  jne .local
  invoke ShowWindow,[hPackQuery],SW_SHOW
  invoke ShowWindow,[hPackGame],SW_SHOW
+ invoke ShowWindow,[hPackLoader],SW_SHOW
  invoke ShowWindow,[hPackProjects],SW_SHOW
  invoke ShowWindow,[hPackFiles],SW_SHOW
  ret
@@ -191,6 +218,14 @@ end if
  jz .done
  invoke GetWindowTextA,[hPackGame],packGameVersion,64
  mov byte [packLoader],0
+ invoke SendMessageW,[hPackLoader],CB_GETCURSEL,0,0
+ cmp eax,1
+ jb .loaderAll
+ cmp eax,4
+ ja .loaderAll
+ dec eax
+ invoke lstrcpyA,packLoader,dword [modLoaderNames+eax*4]
+.loaderAll:
  stdcall PackClearResults
  mov [packUiResult],0
  mov [packUiAction],1
@@ -267,6 +302,9 @@ proc PackImportLocal uses edi
  jz .done
  invoke lstrcpyW,packImportArchiveW,packUiWide2
  mov [packImportReady],0
+ mov [pkBlockedCount],0
+ mov [pkLastBlockedProj],0
+ mov [pkLastBlockedFile],0
  mov byte [packImportHashA],0
  mov [packTab],2
  stdcall StartTransition
@@ -414,14 +452,68 @@ proc PackImportFolderState uses ebx
  ret
 endp
 
-proc PackSuggestImportFolder uses ebx
- stdcall PackImportLeafSafe,packImportNameW
+proc PackSuggestImportFolder uses ebx esi edi
+ ; Copy packImportNameW and sanitize trailing slashes/spaces/dots & invalid chars
+ ; (e.g. "TerraFirmaGreg-Modern\" -> "TerraFirmaGreg-Modern").
+ invoke lstrcpyW,packUiIdentity,packImportNameW
+ mov esi,packUiIdentity
+ mov edi,packUiIdentity
+.cleanLoop:
+ mov ax,[esi]
+ test ax,ax
+ jz .trimEnd
+ cmp ax,'\'
+ je .skipInvalid
+ cmp ax,'/'
+ je .skipInvalid
+ cmp ax,':'
+ je .replaceSpace
+ cmp ax,'*'
+ je .skipInvalid
+ cmp ax,'?'
+ je .skipInvalid
+ cmp ax,'"'
+ je .skipInvalid
+ cmp ax,'<'
+ je .skipInvalid
+ cmp ax,'>'
+ je .skipInvalid
+ cmp ax,'|'
+ je .skipInvalid
+ mov [edi],ax
+ add edi,2
+ jmp .nextChar
+.replaceSpace:
+ mov word [edi],' '
+ add edi,2
+.skipInvalid:
+.nextChar:
+ add esi,2
+ jmp .cleanLoop
+.trimEnd:
+ mov word [edi],0
+.trimLoop:
+ cmp edi,packUiIdentity
+ jbe .validateClean
+ sub edi,2
+ mov ax,[edi]
+ cmp ax,' '
+ je .cutTail
+ cmp ax,'.'
+ je .cutTail
+ jmp .validateClean
+.cutTail:
+ mov word [edi],0
+ jmp .trimLoop
+.validateClean:
+ cmp word [packUiIdentity],0
+ je .fallback
+ stdcall PackImportLeafSafe,packUiIdentity
  test eax,eax
  jz .fallback
- invoke lstrlenW,packImportNameW
+ invoke lstrlenW,packUiIdentity
  cmp eax,72                       ; allow room for numbered duplicates
  ja .fallback
- invoke lstrcpyW,packUiIdentity,packImportNameW
  jmp .choose
 .fallback:
  ; A digest-based ASCII name also resumes if the manifest name is unusable.
@@ -441,6 +533,144 @@ proc PackSuggestImportFolder uses ebx
  ja .done
  cinvoke wsprintfW,packImportFolderW,packImportNumbered,packUiIdentity,ebx
  jmp .try
+.done:
+ ret
+endp
+
+proc PackOpenExtraModsDir
+ cmp word [packExtraModsRoot],0
+ je .done
+ stdcall EnsureDirectory,packExtraModsRoot
+ invoke ShellExecuteW,[hWnd],openVerb,packExtraModsRoot,0,0,SW_SHOWNORMAL
+.done:
+ ret
+endp
+
+proc PackOpenBlockedCfPage uses ebx esi edi
+ ; Prism Launcher style: open official download web pages for all collected blocked mods
+ ; (capped at 12 browser tabs per click with brief spacing so browsers don't drop tabs).
+ mov ebx,[pkBlockedCount]
+ test ebx,ebx
+ jz .singleFallback
+ cmp ebx,PK_BLOCKED_MAX
+ jbe @f
+ mov ebx,PK_BLOCKED_MAX
+@@:
+ cmp ebx,12
+ jbe @f
+ mov ebx,12
+@@:
+ xor esi,esi
+.openLoop:
+ cmp esi,ebx
+ jae .done
+ imul edi,esi,PK_B_SIZE
+ add edi,pkBlockedItems
+ cmp byte [edi+PK_B_URL],0
+ je .nextTab
+ lea eax,[edi+PK_B_URL]
+ invoke MultiByteToWideChar,65001,0,eax,-1,packUiWide,2048
+ test eax,eax
+ jz .nextTab
+ invoke ShellExecuteW,[hWnd],openVerb,packUiWide,0,0,SW_SHOWNORMAL
+ inc esi
+ cmp esi,ebx
+ jae .done
+ invoke Sleep,120
+ jmp .openLoop
+.nextTab:
+ inc esi
+ jmp .openLoop
+.singleFallback:
+ cmp [pkLastBlockedProj],0
+ je .done
+ cmp [pkLastBlockedFile],0
+ je .projOnly
+ cinvoke wsprintfW,packUiWide,packCfFileUrlFmt,[pkLastBlockedProj],[pkLastBlockedFile]
+ jmp .openOne
+.projOnly:
+ cinvoke wsprintfW,packUiWide,packCfProjUrlFmt,[pkLastBlockedProj]
+.openOne:
+ invoke ShellExecuteW,[hWnd],openVerb,packUiWide,0,0,SW_SHOWNORMAL
+.done:
+ ret
+endp
+
+; Prism Launcher style workflow when modpack import finishes downloadable mods and has
+; blocked/un-downloadable mods left: auto-open download pages and offer Continue / Skip / Cancel.
+proc PackHandleBlockedMods uses ebx esi edi,action
+ local shown:DWORD
+ stdcall PackOpenBlockedCfPage
+ mov word [packBlockedListW],0
+ mov ebx,[pkBlockedCount]
+ cmp ebx,PK_BLOCKED_MAX
+ jbe @f
+ mov ebx,PK_BLOCKED_MAX
+@@:
+ mov [shown],ebx
+ cmp [shown],10
+ jbe @f
+ mov [shown],10
+@@:
+ xor esi,esi
+.listLoop:
+ cmp esi,[shown]
+ jae .chkMore
+ imul edi,esi,PK_B_SIZE
+ add edi,pkBlockedItems
+ lea eax,[edi+PK_B_NAME]
+ invoke MultiByteToWideChar,65001,0,eax,-1,packUiWide2,256
+ test eax,eax
+ jz .nextItem
+ cinvoke wsprintfW,packBlockedLineW,packBulletFmtW,packUiWide2
+ invoke lstrlenW,packBlockedListW
+ mov edx,eax
+ invoke lstrlenW,packBlockedLineW
+ add eax,edx
+ cmp eax,1960
+ jae .chkMore
+ invoke lstrcatW,packBlockedListW,packBlockedLineW
+.nextItem:
+ inc esi
+ jmp .listLoop
+.chkMore:
+ mov eax,[pkBlockedCount]
+ cmp eax,[shown]
+ jbe .ask
+ sub eax,[shown]
+ cinvoke wsprintfW,packBlockedLineW,packMoreFmtW,eax
+ invoke lstrcatW,packBlockedListW,packBlockedLineW
+.ask:
+ cinvoke wsprintfW,packBlockedPromptW,sPackBlockedPrompt,[pkBlockedCount],packBlockedListW
+ invoke MessageBoxW,[hWnd],packBlockedPromptW,sPackBlockedTitle,MB_YESNOCANCEL+MB_ICONINFORMATION
+ cmp eax,IDYES
+ je .retry
+ cmp eax,IDNO
+ je .skipAndRetry
+ ret
+.skipAndRetry:
+ cmp [pkSkipMissing],0
+ jne .retry
+ mov [packTempSkip],1
+ mov [pkSkipMissing],1
+.retry:
+ mov eax,[action]
+ mov [packUiAction],eax
+ mov [packUiResult],0
+ stdcall StartWorker,PackWorker
+ ret
+endp
+
+proc PackOpenLocalModsDir
+ invoke SendMessageW,[hPackLocal],LB_GETCURSEL,0,0
+ cmp eax,[packLocalCount]
+ jae .done
+ shl eax,11
+ add eax,packLocalDirs
+ invoke lstrcpyW,packUiWide,eax
+ invoke lstrcatW,packUiWide,packModsSubW
+ stdcall EnsureDirectory,packUiWide
+ invoke ShellExecuteW,[hWnd],openVerb,packUiWide,0,0,SW_SHOWNORMAL
 .done:
  ret
 endp
@@ -482,6 +712,9 @@ proc PackImportClear
  cmp [busy],0
  jne .done
  mov [packImportReady],0
+ mov [pkBlockedCount],0
+ mov [pkLastBlockedProj],0
+ mov [pkLastBlockedFile],0
  mov byte [packImportHashA],0
  mov word [packImportArchiveW],0
  mov word [packImportNameW],0
@@ -550,6 +783,11 @@ proc PackWorker,param
  ret
 endp
 proc PackFinishUI uses ebx esi
+ cmp [packTempSkip],0
+ je .chkAct
+ mov [packTempSkip],0
+ mov [pkSkipMissing],0
+.chkAct:
  cmp [packUiAction],0
  je .done
  cmp [packUiAction],1
@@ -561,16 +799,30 @@ proc PackFinishUI uses ebx esi
  cmp [packUiAction],6
  jae .export
  cmp [packUiResult],1
- jne .reset
+ jne .installFailed
  cmp [packUiAction],4
  jne .installed
  mov [packImportReady],0
+ mov [pkBlockedCount],0
+ mov [pkLastBlockedProj],0
+ mov [pkLastBlockedFile],0
  mov byte [packImportHashA],0
 .installed:
  mov [packTab],1
  stdcall PackScanLocal
  stdcall SyncPage
  jmp .reset
+.installFailed:
+ cmp [engineCancel],0
+ jne .reset
+ cmp [modCancel],0
+ jne .reset
+ cmp [pkBlockedCount],0
+ je .reset
+ mov ebx,[packUiAction]
+ mov [packUiAction],0
+ stdcall PackHandleBlockedMods,ebx
+ ret
 .preview:
  mov [packImportReady],0
  cmp [packUiResult],1
@@ -843,10 +1095,18 @@ proc PackCommand,wparam
  mov edx,eax
  shr edx,16
  and eax,0FFFFh
+ cmp eax,403
+ je .loaderChange
  cmp eax,404
  je .project
  cmp eax,405
  je .file
+ ret
+.loaderChange:
+ cmp edx,CBN_SELCHANGE
+ jne .done
+ mov [packOffset],0
+ stdcall PackBeginSearch
  ret
 .project:
  cmp edx,LBN_SELCHANGE
@@ -895,6 +1155,8 @@ proc PaintPacks,dc
 .topButton:
  cmp [busy],0
  je @f
+ cmp [workerCallback],PackWorker
+ jne @f
  mov eax,sModCancel
 @@:
  stdcall Button,[dc],eax,916,124,172,42,0
@@ -904,19 +1166,22 @@ proc PaintPacks,dc
  je .import
  cmp [packTab],0
  jne .local
- stdcall Card,252,185,836,72,18
- stdcall Text,[dc],sPackQueryCue,280,186,490,20,[fSmall],C_MUTED
- stdcall Text,[dc],sPackGameCue,810,186,244,20,[fSmall],C_MUTED
- stdcall Field,278,207,510,42,[hPackQuery]
- stdcall Field,800,207,264,42,[hPackGame]
+ stdcall Card,252,185,836,84,18
+ stdcall Text,[dc],sModKeyword,280,190,340,18,[fSmall],C_MUTED
+ stdcall Text,[dc],sPackGameCue,656,190,120,18,[fSmall],C_MUTED
+ stdcall Text,[dc],sModLoader,788,190,126,18,[fSmall],C_MUTED
+ stdcall Field,278,209,366,40,[hPackQuery]
+ stdcall Field,654,209,122,40,[hPackGame]
  mov eax,sModSearch
  cmp [busy],0
  je @f
+ cmp [workerCallback],PackWorker
+ jne @f
  mov eax,sModCancel
 @@:
- stdcall Button,[dc],eax,252,264,180,42,1
- stdcall Card,252,320,418,286,18
- stdcall Card,686,320,402,286,18
+ stdcall Button,[dc],eax,926,208,138,42,1
+ stdcall Card,252,285,418,320,18
+ stdcall Card,686,285,402,320,18
  stdcall Button,[dc],sModPrev,252,616,88,40,0
  stdcall Button,[dc],sModNext,350,616,88,40,0
  stdcall Button,[dc],sDetailHeading,448,616,96,40,0
@@ -928,15 +1193,18 @@ proc PaintPacks,dc
  stdcall Card,252,185,836,428,18
  stdcall Text,[dc],sPackIsolated,280,201,776,40,[fBody],C_MUTED
  stdcall Button,[dc],sPackPlay,280,563,220,40,1
- stdcall Button,[dc],sRefresh,520,563,220,40,0
+ stdcall Button,[dc],sRefresh,520,563,200,40,0
+ stdcall Button,[dc],sPackOpenModsDir,740,563,220,40,0
  jmp .status
 .import:
  stdcall Card,252,185,836,428,18
  stdcall Text,[dc],sPackImportFormats,280,201,776,30,[fBody],C_MUTED
  cmp [packImportReady],1
  je .preview
- stdcall Text,[dc],sPackImportEmpty,280,300,776,42,[fMedium],C_INK
- stdcall Button,[dc],sPackChooseArchive,280,374,240,44,1
+ stdcall Text,[dc],sPackImportEmpty,280,290,776,42,[fMedium],C_INK
+ stdcall Button,[dc],sPackChooseArchive,280,360,240,44,1
+ stdcall Button,[dc],sPackExtraModsDir,540,360,220,44,0
+ stdcall TextDraw,packExtraModsRoot,280,424,776,24,[fMonoSmall],T_MUTED,DT_LEFT+DT_PATH_ELLIPSIS,0
  jmp .status
 .preview:
  stdcall Text,[dc],sPackImportArchive,280,252,154,24,[fSmall],C_MUTED
@@ -953,9 +1221,26 @@ proc PaintPacks,dc
  stdcall Text,[dc],packImportVersionW,440,374,624,26,[fBody],C_INK
  stdcall Text,[dc],sPackImportFolder,280,416,154,26,[fSmall],C_MUTED
  stdcall Field,440,410,624,38,[hPackImportFolder]
- stdcall Text,[dc],sPackImportFolderHelp,440,456,624,26,[fSmall],C_MUTED
- stdcall Text,[dc],packImportCountsW,440,488,624,26,[fSmall],C_MUTED
- stdcall TextDraw,packRoot,280,520,776,26,[fMonoSmall],T_MUTED,DT_LEFT+DT_PATH_ELLIPSIS,0
+ stdcall Text,[dc],sPackImportFolderHelp,440,454,624,22,[fSmall],C_MUTED
+ stdcall Text,[dc],packImportCountsW,440,480,624,22,[fSmall],C_MUTED
+ stdcall TextDraw,packRoot,280,508,776,20,[fMonoSmall],T_MUTED,DT_LEFT+DT_PATH_ELLIPSIS,0
+ stdcall TextDraw,packExtraModsRoot,280,530,776,20,[fMonoSmall],T_MUTED,DT_LEFT+DT_PATH_ELLIPSIS,0
+ mov eax,sPackSkipMissingOff
+ xor edx,edx
+ cmp [pkSkipMissing],0
+ je @f
+ mov eax,sPackSkipMissingOn
+ mov edx,1
+@@:
+ stdcall Button,[dc],eax,280,558,344,38,edx
+ stdcall Button,[dc],sPackExtraModsDir,638,558,206,38,0
+ cmp [pkBlockedCount],0
+ jne .showCfBtn
+ cmp [pkLastBlockedProj],0
+ je @f
+.showCfBtn:
+ stdcall Button,[dc],sPackOpenCfPage,858,558,206,38,0
+@@:
  stdcall Button,[dc],sPackImportStart,252,620,220,42,1
  stdcall Button,[dc],sPackImportReset,492,620,172,42,0
  jmp .status
@@ -995,25 +1280,26 @@ proc ClickPacks uses ebx,x,y
  jb .done
  cmp [x],702
  jb .tabs
- cmp [y],124
- jb .done
- cmp [y],166
- ja .busySearch
  cmp [x],916
  jb .done
  cmp [x],1088
  ja .done
  jmp .cancel
 .busySearch:
+ ; Opening extra-mods / blocked CF page / local mods folder remains usable while loading.
+ cmp [packTab],1
+ je .busyLocalFolder
+ cmp [packTab],2
+ je .busyImportHelper
  cmp [packTab],0
  jne .done
- cmp [y],264
+ cmp [y],208
  jb .done
- cmp [y],306
- ja .done
- cmp [x],252
+ cmp [y],250
+ ja .busyBrowseExtra
+ cmp [x],926
  jb .done
- cmp [x],432
+ cmp [x],1064
  ja .done
 .cancel:
 if defined OFFSET_BROWSE_DEFAULTS
@@ -1022,6 +1308,65 @@ if defined OFFSET_BROWSE_DEFAULTS
 end if
  mov [modCancel],1
  mov [engineCancel],1
+ ret
+.busyLocalFolder:
+ cmp [y],563
+ jb .done
+ cmp [y],603
+ ja .done
+ cmp [x],740
+ jb .done
+ cmp [x],960
+ ja .done
+ stdcall PackOpenLocalModsDir
+ ret
+.busyImportHelper:
+ cmp [packImportReady],1
+ je .busyImportPreview
+ cmp [y],360
+ jb .done
+ cmp [y],404
+ ja .done
+ cmp [x],540
+ jb .done
+ cmp [x],760
+ ja .done
+ stdcall PackOpenExtraModsDir
+ ret
+.busyImportPreview:
+ cmp [y],558
+ jb .done
+ cmp [y],596
+ ja .done
+ cmp [x],638
+ jb .done
+ cmp [x],844
+ jbe .doOpenExtraBusy
+ cmp [x],858
+ jb .done
+ cmp [x],1064
+ ja .done
+ stdcall PackOpenBlockedCfPage
+ ret
+.doOpenExtraBusy:
+ stdcall PackOpenExtraModsDir
+ ret
+.busyBrowseExtra:
+ ; External links (MCMOD / Website) remain usable while non-pack workers run.
+ cmp [workerCallback],PackWorker
+ je .done
+ cmp [y],616
+ jb .done
+ cmp [y],656
+ ja .done
+ cmp [x],554
+ jb .done
+ cmp [x],660
+ jbe .mcmod
+ cmp [x],670
+ jb .done
+ cmp [x],842
+ jbe .website
  ret
 .tabs:
  cmp [y],124
@@ -1040,6 +1385,8 @@ end if
  xor edx,edx
  mov ecx,450
  div ecx
+ cmp eax,[packTab]
+ je .done
  mov [packTab],eax
  stdcall StartTransition
  stdcall SyncPage
@@ -1063,17 +1410,14 @@ end if
  je .importBody
  cmp [packTab],0
  jne .local
- cmp [y],264
+ cmp [y],208
  jb .done
- cmp [y],306
+ cmp [y],250
  ja .bottom
- cmp [x],432
- jbe .search
- cmp [x],432
- ja .done
-.search:
- cmp [x],252
+ cmp [x],926
  jb .done
+ cmp [x],1064
+ ja .done
  mov [packOffset],0
  stdcall PackBeginSearch
  ret
@@ -1157,8 +1501,15 @@ end if
  jbe .activate
  cmp [x],520
  jb .done
+ cmp [x],720
+ jbe .rescanLocal
  cmp [x],740
+ jb .done
+ cmp [x],960
  ja .done
+ stdcall PackOpenLocalModsDir
+ ret
+.rescanLocal:
  stdcall PackScanLocal
  jmp .redraw
 .activate:
@@ -1167,17 +1518,50 @@ end if
 .importBody:
  cmp [packImportReady],1
  je .importActions
- cmp [y],374
+ cmp [y],360
  jb .done
- cmp [y],418
+ cmp [y],404
  ja .done
  cmp [x],280
  jb .done
  cmp [x],520
+ jbe .chooseArchive
+ cmp [x],540
+ jb .done
+ cmp [x],760
  ja .done
+ stdcall PackOpenExtraModsDir
+ ret
+.chooseArchive:
  stdcall PackImportLocal
  ret
 .importActions:
+ ; Inner preview helpers row (y=558..596): Skip toggle | Open extra-mods | Open CF page
+ cmp [y],558
+ jb .done
+ cmp [y],596
+ ja .importFooterBtns
+ cmp [x],280
+ jb .done
+ cmp [x],624
+ jbe .toggleSkip
+ cmp [x],638
+ jb .done
+ cmp [x],844
+ jbe .openExtraMods
+ cmp [x],858
+ jb .done
+ cmp [x],1064
+ ja .done
+ stdcall PackOpenBlockedCfPage
+ ret
+.toggleSkip:
+ xor [pkSkipMissing],1
+ jmp .redraw
+.openExtraMods:
+ stdcall PackOpenExtraModsDir
+ ret
+.importFooterBtns:
  cmp [y],620
  jb .done
  cmp [y],662

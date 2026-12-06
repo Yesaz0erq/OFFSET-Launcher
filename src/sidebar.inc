@@ -33,6 +33,7 @@ proc SidebarLoad
 endp
 
 proc SidebarSave
+    stdcall EnsureSettingsIni
     mov eax,[sideCollapsed]
     cinvoke wsprintfW,ramText,fmtNum,eax
     invoke WritePrivateProfileStringW,sectionName,kSidebarCollapsed,ramText,iniPath
