@@ -56,6 +56,8 @@ start:
     je .deleteLaunchCompatCheck
     cmp eax,'M'-'0'
     je .modImportFixesCheck
+    cmp eax,'N'-'0'
+    je .packDeleteCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -923,6 +925,46 @@ start:
 .mUnm1LeafW du 'unmerged-vanilla-main',0
 .mUnm2SubW du '\unmerged-no-loader-libs',0
 .mUnm2LeafW du 'unmerged-no-loader-libs',0
+.packDeleteCheck:
+    ; Mode N: PackTrash & PackDeletePermanent (security rejections + trash collision + permanent delete)
+    ; 1. Reject hidden names, traversal, and non-modpack folder (missing .offset-pack.json)
+    stdcall PackDeletePermanent,peRootW,.nBadDotW
+    test eax,eax
+    jnz .nFail271
+    stdcall PackDeletePermanent,peRootW,.nBadTravW
+    test eax,eax
+    jnz .nFail272
+    stdcall PackTrash,peRootW,.nNoMarkerW
+    test eax,eax
+    jnz .nFail273
+    stdcall PackDeletePermanent,peRootW,.nNoMarkerW
+    test eax,eax
+    jnz .nFail274
+    ; 2. Trash 'TrashPack' into .offset-pack-trash\TrashPack (and second collision -> TrashPack (2))
+    stdcall PackTrash,peRootW,.nTrashLeafW
+    test eax,eax
+    jz .nFail275
+    ; Pre-seeded second folder in peDestW will be tested in a second call or via PackTrash on TrashPack2 -> test TrashPack again via peDestW!
+    stdcall PackTrash,peDestW,.nTrashLeafW
+    test eax,eax
+    jz .nFail276
+    ; 3. Permanently delete 'PermPack' (with nested mods/saves/read-only file)
+    stdcall PackDeletePermanent,peRootW,.nPermLeafW
+    test eax,eax
+    jz .nFail277
+    jmp .success
+.nFail271: invoke ExitProcess,271
+.nFail272: invoke ExitProcess,272
+.nFail273: invoke ExitProcess,273
+.nFail274: invoke ExitProcess,274
+.nFail275: invoke ExitProcess,275
+.nFail276: invoke ExitProcess,276
+.nFail277: invoke ExitProcess,277
+.nBadDotW du '.offset-pack-trash',0
+.nBadTravW du '..\escape',0
+.nNoMarkerW du 'NotAModpack',0
+.nTrashLeafW du 'TrashPack',0
+.nPermLeafW du 'PermPack',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -1945,6 +1987,47 @@ def run_tests(work):
     assert (m_out / "mods/shared-mod1.jar").read_bytes() == b"PK\x03\x04mod1"
     assert (m_out / "mods/shared-mod2.jar").read_bytes() == b"PK\x03\x04mod2"
     assert (m_out / "libraries/net/minecraftforge/fmlloader/1.20.1-47.4.13/fmlloader-1.20.1-47.4.13.jar").is_file()
+
+    # 23. Mode N: Delete modpack (PackTrash with collision numbering + PackDeletePermanent + security rejections).
+    n_inst = work / "n-instances"
+    (n_inst / "NotAModpack/mods").mkdir(parents=True)
+    (n_inst / "NotAModpack/mods/keep.jar").write_bytes(b"keep-nonpack")
+    (n_inst / "KeepPack/mods").mkdir(parents=True)
+    (n_inst / "KeepPack/.offset-pack.json").write_text('{"name":"Keep","version":"1.20.1","complete":true}')
+    (n_inst / "KeepPack/mods/stay.jar").write_bytes(b"stay")
+    (n_inst / "TrashPack/mods").mkdir(parents=True)
+    (n_inst / "TrashPack/saves/W1").mkdir(parents=True)
+    (n_inst / "TrashPack/.offset-pack.json").write_text('{"name":"TrashPack","version":"1.20.1","complete":true}')
+    (n_inst / "TrashPack/mods/t.jar").write_bytes(b"trash-mod")
+    (n_inst / "TrashPack/saves/W1/level.dat").write_bytes(b"trash-world")
+    (n_inst / "PermPack/mods").mkdir(parents=True)
+    (n_inst / "PermPack/versions/1.20.1").mkdir(parents=True)
+    (n_inst / "PermPack/.offset-pack.json").write_text('{"name":"PermPack","version":"1.20.1","complete":true}')
+    ro_file = n_inst / "PermPack/mods/readonly.jar"
+    ro_file.write_bytes(b"perm-ro")
+    os.chmod(ro_file, 0o444)
+    # Second instances root with pre-existing .offset-pack-trash\TrashPack to verify collision numbering -> "TrashPack (2)"
+    n_inst2 = work / "n-instances-2"
+    (n_inst2 / ".offset-pack-trash/TrashPack").mkdir(parents=True)
+    (n_inst2 / "TrashPack/mods").mkdir(parents=True)
+    (n_inst2 / "TrashPack/.offset-pack.json").write_text('{"name":"TrashPack","version":"1.20.1","complete":true}')
+    (n_inst2 / "TrashPack/mods/t2.jar").write_bytes(b"trash-mod-2")
+    res_n = subprocess.run([exe], cwd=work, timeout=60, env=dict(
+        os.environ,
+        PACK_TEST_MODE="N",
+        PACK_TEST_ROOT=str(n_inst),
+        PACK_TEST_ARCHIVE=str(n_inst2),
+    ))
+    assert res_n.returncode == 0, ("N", res_n.returncode)
+    checks += 1
+    assert (n_inst / "NotAModpack/mods/keep.jar").read_bytes() == b"keep-nonpack"
+    assert (n_inst / "KeepPack/mods/stay.jar").read_bytes() == b"stay"
+    assert not (n_inst / "TrashPack").exists()
+    assert (n_inst / ".offset-pack-trash/TrashPack/mods/t.jar").read_bytes() == b"trash-mod"
+    assert (n_inst / ".offset-pack-trash/TrashPack/saves/W1/level.dat").read_bytes() == b"trash-world"
+    assert not (n_inst2 / "TrashPack").exists()
+    assert (n_inst2 / ".offset-pack-trash/TrashPack (2)/mods/t2.jar").read_bytes() == b"trash-mod-2"
+    assert not (n_inst / "PermPack").exists()
 
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 

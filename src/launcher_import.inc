@@ -2486,6 +2486,7 @@ proc LiRemoveTree uses ebx esi edi,dirW,depth
  jnz .loop
  invoke FindClose,[fh]
 .rmDir:
+ invoke SetFileAttributesW,[dirW],FILE_ATTRIBUTE_NORMAL
  invoke RemoveDirectoryW,[dirW]
 .done:
  ret

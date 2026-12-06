@@ -1630,6 +1630,36 @@
       "en": "Could not activate this modpack. Select an installed modpack or verify its version files.",
       "ja": "この Modpack を切り替えられませんでした。一覧から選択するかファイルを確認してください。"
     },
+    "sPackDelete": {
+      "zh": "删除整合包",
+      "en": "Delete modpack",
+      "ja": "Modパック削除"
+    },
+    "sPackDeleteSelect": {
+      "zh": "请先在列表中选择要删除的整合包。",
+      "en": "Select an installed modpack to delete first.",
+      "ja": "削除する Modパックを一覧から選択してください。"
+    },
+    "sPackDeleteConfirm": {
+      "zh": "删除整合包「%s」？\n\n选择「是」：彻底删除该整合包实例目录（含所有模组、配置与存档，不可恢复）。\n选择「否」：移至 instances\\.offset-pack-trash（可手动恢复）。\n选择「取消」：不执行任何操作。",
+      "en": "Delete modpack “%s”?\n\nYes: Permanently delete this modpack folder (including all mods, configs & saves).\nNo: Move to instances\\.offset-pack-trash so it can be restored.\nCancel: Keep this modpack.",
+      "ja": "Modパック「%s」を削除しますか？\n\n「はい」：フォルダーを完全削除します（Mod・設定・セーブ含む、復元不可）。\n「いいえ」：instances\\.offset-pack-trash に移動します（復元可能）。\n「キャンセル」：何もしません。"
+    },
+    "sPackDeleted": {
+      "zh": "整合包已彻底删除。",
+      "en": "Modpack permanently deleted.",
+      "ja": "Modパックを完全に削除しました。"
+    },
+    "sPackTrashed": {
+      "zh": "整合包已移至 instances\\.offset-pack-trash，可随时恢复。",
+      "en": "Modpack moved to instances\\.offset-pack-trash and can be restored.",
+      "ja": "Modパックを instances\\.offset-pack-trash に移動しました（復元可能）。"
+    },
+    "sPackDeleteFailed": {
+      "zh": "无法删除该整合包，请检查目录是否被游戏或其他程序占用。",
+      "en": "Could not delete the modpack. Make sure Minecraft or another program is not using its files.",
+      "ja": "Modパックを削除できませんでした。ゲームや他アプリが使用中でないか確認してください。"
+    },
     "sModSortRel": {
       "zh": "相关度",
       "en": "Relevance",
@@ -3039,6 +3069,12 @@
       "zh": "正在打包启动器、游戏核心、依赖库与资源…",
       "en": "Bundling launcher, game core, libraries and assets...",
       "ja": "ランチャー本体・ゲーム・ライブラリ・アセットをまとめています…"
+    },
+    "packMsgDeleting": {
+      "source": "zh",
+      "zh": "正在删除整合包…",
+      "en": "Deleting modpack...",
+      "ja": "Modパックを削除しています…"
     }
   }
 }

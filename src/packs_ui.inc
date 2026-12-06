@@ -15,6 +15,8 @@ packImportReady dd 0
 packImportFormat dd 0
 packTempSkip dd 0
 packRetryAction dd 0
+packDeletePerm dd 0
+packMsgDeleting db '正在删除整合包…',0
 packImportCountsW rw 128
 packUiControls dd 7 dup(0)
 packKeyName db 'name',0
@@ -58,6 +60,9 @@ packImportHashA rb 41
 packImportNameW rw 256
 packImportVersionW rw 384
 packImportFolderW rw 128
+packDeleteDirW rw 1024
+packDeleteLeafW rw 260
+packDeleteNameW rw 256
 packBlockedPromptW rw 4096
 packBlockedListW rw 2048
 packBlockedLineW rw 384
@@ -750,6 +755,10 @@ proc PackWorker,param
  je .liScan
  cmp [packUiAction],9
  je .liImport
+ cmp [packUiAction],10
+ je .deletePerm
+ cmp [packUiAction],11
+ je .deleteTrash
  cmp [packUiAction],4
  je .install
  cmp [packUiAction],3
@@ -793,6 +802,16 @@ proc PackWorker,param
  stdcall LiImportIndex,[liUiSelIdx],liUiFolderW
  mov [packUiResult],eax
  jmp .finish
+.deletePerm:
+ stdcall SetStatusA,packMsgDeleting
+ stdcall PackDeletePermanent,packRoot,packDeleteLeafW
+ mov [packUiResult],eax
+ jmp .finish
+.deleteTrash:
+ stdcall SetStatusA,packMsgDeleting
+ stdcall PackTrash,packRoot,packDeleteLeafW
+ mov [packUiResult],eax
+ jmp .finish
 .search:
  stdcall PackSearch
  jmp .finish
@@ -816,6 +835,8 @@ proc PackFinishUI uses ebx esi
  je .files
  cmp [packUiAction],5
  je .preview
+ cmp [packUiAction],10
+ jae .deleteFinish
  cmp [packUiAction],8
  jae .liFinish
  cmp [packUiAction],6
@@ -863,6 +884,9 @@ proc PackFinishUI uses ebx esi
  jmp .reset
 .liFinish:
  stdcall LiUiFinish
+ jmp .reset
+.deleteFinish:
+ stdcall PackDeleteFinish
  jmp .reset
 .projects:
  invoke SendMessageW,[hPackProjects],LB_RESETCONTENT,0,0
@@ -1140,6 +1164,169 @@ proc PackActivateSelected uses ebx esi
 .done:
  ret
 endp
+
+proc PackDeleteSelected uses ebx esi edi
+ locals
+  prompt rw 1024
+ endl
+ cmp [busy],0
+ jne .done
+ cmp [packLocalCount],0
+ je .noSel
+ invoke SendMessageW,[hPackLocal],LB_GETCURSEL,0,0
+ cmp eax,[packLocalCount]
+ jae .noSel
+ mov ebx,eax
+ shl eax,11
+ add eax,packLocalDirs
+ invoke lstrcpyW,packDeleteDirW,eax
+ mov eax,ebx
+ shl eax,9
+ add eax,packLocalNames
+ invoke lstrcpyW,packDeleteNameW,eax
+ ; Extract leaf folder name after last '\'
+ mov esi,packDeleteDirW
+ mov edi,esi
+.findLeaf:
+ lodsw
+ test ax,ax
+ jz .leafReady
+ cmp ax,92
+ jne .findLeaf
+ mov edi,esi
+ jmp .findLeaf
+.leafReady:
+ invoke lstrlenW,edi
+ test eax,eax
+ jz .failed
+ cmp eax,255
+ ja .failed
+ invoke lstrcpyW,packDeleteLeafW,edi
+ cinvoke wsprintfW,addr prompt,sPackDeleteConfirm,packDeleteNameW
+ invoke MessageBoxW,[hWnd],addr prompt,sPackDelete,MB_YESNOCANCEL+MB_ICONWARNING+MB_DEFBUTTON3
+ cmp eax,IDYES
+ je .doPerm
+ cmp eax,IDNO
+ jne .done
+ mov [packDeletePerm],0
+ mov [packUiResult],0
+ mov [packUiAction],11
+ stdcall StartWorker,PackWorker
+ ret
+.doPerm:
+ mov [packDeletePerm],1
+ mov [packUiResult],0
+ mov [packUiAction],10
+ stdcall StartWorker,PackWorker
+ ret
+.noSel:
+ invoke lstrcpyW,statusText,sPackDeleteSelect
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+.failed:
+ invoke lstrcpyW,statusText,sPackDeleteFailed
+ invoke InvalidateRect,[hWnd],0,0
+.done:
+ ret
+endp
+
+proc PackDeleteFinish uses ebx esi edi
+ locals
+  canonDel rw 1024
+  canonCur rw 1024
+  savedRoot rw 1024
+  canonSaved rw 1024
+  defDir rw 1024
+  verW rw 128
+  switched dd ?
+ endl
+ cmp [packUiResult],1
+ jne .failed
+ mov [switched],0
+ ; Clear pkDestination if it pointed at the deleted modpack
+ cmp word [pkDestination],0
+ je .canon
+ invoke lstrcmpiW,pkDestination,packDeleteDirW
+ test eax,eax
+ jnz .canon
+ mov word [pkDestination],0
+.canon:
+ stdcall CanonicalGameRoot,packDeleteDirW,addr canonDel
+ test eax,eax
+ jz .rescan
+ ; Build default .minecraft path beside OFFSET.exe for safe active-instance fallback
+ invoke GetModuleFileNameW,0,addr defDir,1024
+ lea esi,[defDir]
+ mov edi,esi
+.walkExe:
+ mov ax,[esi]
+ test ax,ax
+ jz .cutExe
+ cmp ax,92
+ jne @f
+ mov edi,esi
+@@:
+ add esi,2
+ jmp .walkExe
+.cutExe:
+ mov word [edi],0
+ invoke lstrcatW,addr defDir,eMinecraft
+ ; If currently active gameDir is the deleted pack, switch back to default .minecraft
+ stdcall CanonicalGameRoot,gameDir,addr canonCur
+ test eax,eax
+ jz .chkIni
+ invoke lstrcmpiW,addr canonCur,addr canonDel
+ test eax,eax
+ jnz .chkIni
+ invoke lstrcpyW,gameDir,addr defDir
+ stdcall EnsureDirectory,gameDir
+ invoke SetWindowTextW,[hGameDir],gameDir
+ stdcall EngineScanVersions,[hVersion]
+ mov word [verW],0
+ invoke SendMessageW,[hVersion],CB_GETLBTEXT,0,addr verW
+ cmp eax,CB_ERR
+ jne .haveVer
+ mov word [verW],0
+.haveVer:
+ stdcall HomeVersionFromWide,addr verW
+ stdcall ShowHomeVersion
+ mov [muCheckedCount],0
+ stdcall RefreshHomeVersionSettings
+ stdcall ModSyncSelectedProfile
+ stdcall SaveSettings
+ mov [switched],1
+.chkIni:
+ ; Also ensure offset.ini does not keep pointing to the deleted modpack
+ invoke GetPrivateProfileStringW,sectionName,kGame,emptyW,addr savedRoot,1024,iniPath
+ cmp word [savedRoot],0
+ je .rescan
+ stdcall CanonicalGameRoot,addr savedRoot,addr canonSaved
+ test eax,eax
+ jz .rescan
+ invoke lstrcmpiW,addr canonSaved,addr canonDel
+ test eax,eax
+ jnz .rescan
+ stdcall EnsureSettingsIni
+ invoke WritePrivateProfileStringW,sectionName,kGame,addr defDir,iniPath
+ cmp [switched],0
+ jne .rescan
+ invoke WritePrivateProfileStringW,sectionName,kVersion,emptyW,iniPath
+.rescan:
+ stdcall PackScanLocal
+ stdcall SyncPage
+ mov eax,sPackTrashed
+ cmp [packDeletePerm],0
+ je @f
+ mov eax,sPackDeleted
+@@:
+ invoke lstrcpyW,statusText,eax
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+.failed:
+ invoke lstrcpyW,statusText,sPackDeleteFailed
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+endp
 proc PackCommand,wparam
  stdcall PackExportUiCommand,[wparam]
  stdcall LiUiCommand,[wparam]
@@ -1256,9 +1443,10 @@ proc PaintPacks,dc
 .local:
  stdcall Card,252,185,836,428,18
  stdcall Text,[dc],sPackIsolated,280,201,776,40,[fBody],C_MUTED
- stdcall Button,[dc],sPackPlay,280,563,220,40,1
- stdcall Button,[dc],sRefresh,520,563,200,40,0
- stdcall Button,[dc],sPackOpenModsDir,740,563,220,40,0
+ stdcall Button,[dc],sPackPlay,280,563,210,40,1
+ stdcall Button,[dc],sRefresh,506,563,132,40,0
+ stdcall Button,[dc],sPackOpenModsDir,654,563,214,40,0
+ stdcall Button,[dc],sPackDelete,884,563,176,40,0
  jmp .status
 .import:
  stdcall Card,252,185,836,428,18
@@ -1381,9 +1569,9 @@ end if
  jb .done
  cmp [y],603
  ja .done
- cmp [x],740
+ cmp [x],654
  jb .done
- cmp [x],960
+ cmp [x],868
  ja .done
  stdcall PackOpenLocalModsDir
  ret
@@ -1571,16 +1759,23 @@ end if
  ja .done
  cmp [x],280
  jb .done
- cmp [x],500
+ cmp [x],490
  jbe .activate
- cmp [x],520
+ cmp [x],506
  jb .done
- cmp [x],720
+ cmp [x],638
  jbe .rescanLocal
- cmp [x],740
+ cmp [x],654
  jb .done
- cmp [x],960
+ cmp [x],868
+ jbe .openLocalMods
+ cmp [x],884
+ jb .done
+ cmp [x],1060
  ja .done
+ stdcall PackDeleteSelected
+ ret
+.openLocalMods:
  stdcall PackOpenLocalModsDir
  ret
 .rescanLocal:
