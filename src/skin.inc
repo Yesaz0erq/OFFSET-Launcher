@@ -1148,6 +1148,10 @@ proc SkinRefresh
  mov [skinResult],0
  mov [skinPreviewError],0
  mov [skinHttpStatus],0
+if defined OFFSET_YGGDRASIL
+ cmp [onlineMode],2
+ je .yggSkin
+end if
  stdcall SetStatusA,skMsgRefreshA
  stdcall AuthEnsureSession
  test eax,eax
@@ -1159,6 +1163,29 @@ proc SkinRefresh
  stdcall SetStatusA,skMsgReadyA
  mov eax,1
  ret
+if defined OFFSET_YGGDRASIL
+.yggSkin:
+ stdcall SetStatusA,skMsgRefreshA
+ stdcall YggEnsureSession
+ test eax,eax
+ jz .yggSession
+ stdcall YggLoadCurrentSkin
+ test eax,eax
+ jz .yggBad
+ mov [skinResult],1
+ stdcall SetStatusA,skMsgReadyA
+ mov eax,1
+ ret
+.yggSession:
+ stdcall SkClearCurrent
+ xor eax,eax
+ ret
+.yggBad:
+ mov [skinPreviewError],1
+ stdcall SetStatusA,yggMsgSkinFail
+ xor eax,eax
+ ret
+end if
 .session:
  stdcall SkClearCurrent
  stdcall SkCancelled

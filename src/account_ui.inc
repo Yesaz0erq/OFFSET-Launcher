@@ -12,7 +12,14 @@ accountUiMirrorImage dd 0
 accountUiImageHeight dd 0
 accountUiImageModel dd 0
 hAccountUuid dd 0
+hYggServer dd 0
+hYggUser dd 0
+hYggPass dd 0
+hYggProfiles dd 0
+accountUiYggPending dd 0
+accountUiYggAction dd 0
 accountUiUuidLabel du 'UUID',0
+accountUiYggSepW du '  ·  ',0
 accountUiPngFilter du 'PNG (*.png)',0,'*.png',0,0
 accountUiPngExt du 'png',0
 accountUiPngName du 'Minecraft-skin.png',0
@@ -23,6 +30,9 @@ accountUiExportW rw 2048
 accountUiNameW rw 64
 accountUiUuidW rw 64
 accountUiCodeW rw 64
+accountUiYggSubW rw 256
+accountUiYggTmpW rw 512
+accountUiYggProfW rw 128
 
 section '.accuic' code readable executable
  nop
@@ -30,27 +40,95 @@ proc CreateAccountControls
  stdcall NewControl,editClass,ES_AUTOHSCROLL+ES_READONLY,801,336,276,714,24
  mov [hAccountUuid],eax
  invoke SendMessageW,eax,EM_SETLIMITTEXT,63,0
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,802,290,308,516,22
+ mov [hYggServer],eax
+ invoke SendMessageW,eax,EM_SETLIMITTEXT,500,0
+ invoke SendMessageW,eax,1501h,0,sYggServerCue
+ cmp byte [yggServerInput],0
+ je @f
+ invoke MultiByteToWideChar,65001,0,yggServerInput,-1,accountUiYggTmpW,512
+ invoke SetWindowTextW,[hYggServer],accountUiYggTmpW
+@@:
+ stdcall NewControl,editClass,ES_AUTOHSCROLL,803,290,386,362,22
+ mov [hYggUser],eax
+ invoke SendMessageW,eax,EM_SETLIMITTEXT,200,0
+ stdcall NewControl,editClass,ES_AUTOHSCROLL+0020h,804,692,386,362,22
+ mov [hYggPass],eax
+ invoke SendMessageW,eax,EM_SETLIMITTEXT,200,0
+ stdcall NewControl,comboClass,CBS_DROPDOWNLIST+WS_VSCROLL,805,280,462,382,200
+ mov [hYggProfiles],eax
  ret
 endp
 proc HideAccountControls
  invoke ShowWindow,[hAccountUuid],SW_HIDE
  invoke ShowWindow,[hClient],SW_HIDE
+ invoke ShowWindow,[hYggServer],SW_HIDE
+ invoke ShowWindow,[hYggUser],SW_HIDE
+ invoke ShowWindow,[hYggPass],SW_HIDE
+ invoke ShowWindow,[hYggProfiles],SW_HIDE
  ret
 endp
 proc EnableAccountControls,enabled
  invoke EnableWindow,[hAccountUuid],[enabled]
  invoke EnableWindow,[hClient],[enabled]
+ invoke EnableWindow,[hYggServer],[enabled]
+ invoke EnableWindow,[hYggUser],[enabled]
+ invoke EnableWindow,[hYggPass],[enabled]
+ invoke EnableWindow,[hYggProfiles],[enabled]
+ ret
+endp
+proc AccountUiSyncYggProfiles uses ebx esi
+ invoke SendMessageW,[hYggProfiles],CB_RESETCONTENT,0,0
+ xor esi,esi
+.loop:
+ cmp esi,[yggProfileCount]
+ jae .select
+ mov eax,esi
+ imul eax,YGG_PROF_STRIDE
+ lea edx,[yggProfiles+eax+YGG_PROF_NAME]
+ invoke MultiByteToWideChar,65001,0,edx,-1,accountUiYggProfW,128
+ invoke SendMessageW,[hYggProfiles],CB_ADDSTRING,0,accountUiYggProfW
+ inc esi
+ jmp .loop
+.select:
+ cmp [yggProfileCount],0
+ je .inj
+ invoke SendMessageW,[hYggProfiles],CB_SETCURSEL,[yggSelectedIndex],0
+.inj:
+ stdcall YggRefreshInjectorFlag
  ret
 endp
 proc AccountUiIdentity
  mov word [accountUiNameW],0
  mov word [accountUiUuidW],0
+ mov word [accountUiYggSubW],0
+ cmp [onlineMode],2
+ je .ygg
  cmp [authReady],1
  jne .show
  invoke MultiByteToWideChar,65001,8,authName,-1,accountUiNameW,64
  invoke MultiByteToWideChar,65001,8,authUuid,-1,accountUiUuidW,64
 .show:
  invoke SetWindowTextW,[hAccountUuid],accountUiUuidW
+ ret
+.ygg:
+ cmp [yggReady],1
+ jne .yggEmpty
+ invoke MultiByteToWideChar,65001,8,yggProfileName,-1,accountUiNameW,64
+ invoke MultiByteToWideChar,65001,8,yggProfileUuid,-1,accountUiUuidW,64
+ invoke MultiByteToWideChar,65001,0,yggServerName,-1,accountUiYggSubW,128
+ invoke lstrcatW,accountUiYggSubW,accountUiYggSepW
+ invoke lstrcatW,accountUiYggSubW,accountUiUuidW
+.yggEmpty:
+ invoke GetWindowTextW,[hYggServer],accountUiYggTmpW,8
+ test eax,eax
+ jnz .syncProf
+ cmp byte [yggServerInput],0
+ je .syncProf
+ invoke MultiByteToWideChar,65001,0,yggServerInput,-1,accountUiYggTmpW,512
+ invoke SetWindowTextW,[hYggServer],accountUiYggTmpW
+.syncProf:
+ stdcall AccountUiSyncYggProfiles
  ret
 endp
 proc ShowAccountControls
@@ -63,6 +141,8 @@ proc ShowAccountControls
  stdcall AccountUiIdentity
  cmp [accountUiTab],0
  jne .done
+ cmp [onlineMode],2
+ je .ygg
  cmp [authReady],1
  jne .advanced
  invoke ShowWindow,[hAccountUuid],SW_SHOW
@@ -81,6 +161,12 @@ proc ShowAccountControls
  mov [h],eax
  invoke SetWindowPos,[hClient],0,[x],[y],[w],[h],SWP_NOZORDER+SWP_NOACTIVATE
  invoke ShowWindow,[hClient],SW_SHOW
+ ret
+.ygg:
+ invoke ShowWindow,[hYggServer],SW_SHOW
+ invoke ShowWindow,[hYggUser],SW_SHOW
+ invoke ShowWindow,[hYggPass],SW_SHOW
+ invoke ShowWindow,[hYggProfiles],SW_SHOW
 .done:
  ret
 endp
@@ -209,6 +295,19 @@ proc AccountFinishUI
  cmp [busy],0
  jne .done
  mov [accountUiAuthPending],0
+ cmp [accountUiYggPending],1
+ jne .yggCleared
+ mov [accountUiYggPending],0
+ mov [accountUiYggAction],0
+ cmp [yggReady],1
+ jne .yggCleared
+ ; Wipe password edit box after successful sign-in/switch and display canonical API root.
+ invoke SetWindowTextW,[hYggPass],emptyW
+ cmp byte [yggApiRoot],0
+ je .yggCleared
+ invoke MultiByteToWideChar,65001,0,yggApiRoot,-1,accountUiYggTmpW,512
+ invoke SetWindowTextW,[hYggServer],accountUiYggTmpW
+.yggCleared:
  cmp [skinAction],2
  jne .remote
  cmp [accountUiSkinResult],1
@@ -320,6 +419,155 @@ proc AccountUiLogout
 .done:
  ret
 endp
+proc AccountYggWorker,param
+ cmp [accountUiYggAction],2
+ je .switch
+ stdcall SkinClear
+ stdcall YggLogin,yggServerInput,yggLoginUser,yggLoginPass,-1
+ test eax,eax
+ jz .finish
+ cmp [yggReady],1
+ jne .finish
+ stdcall SkinRefresh
+ jmp .finish
+.switch:
+ stdcall YggSwitchProfile,[yggSwitchTarget],yggLoginUser,yggLoginPass
+ test eax,eax
+ jz .finish
+ cmp [yggReady],1
+ jne .finish
+ stdcall SkinRefresh
+.finish:
+ stdcall YggWipeSecrets
+ invoke PostMessageW,[hWnd],WM_FINISHED,0,0
+ mov eax,[yggReady]
+ ret
+endp
+proc AccountUiYggReadCreds uses edi ecx eax
+ invoke GetWindowTextW,[hYggServer],accountUiYggTmpW,512
+ invoke WideCharToMultiByte,65001,0,accountUiYggTmpW,-1,yggServerInput,512,0,0
+ invoke GetWindowTextW,[hYggUser],accountUiYggTmpW,256
+ invoke WideCharToMultiByte,65001,0,accountUiYggTmpW,-1,yggLoginUser,256,0,0
+ invoke GetWindowTextW,[hYggPass],accountUiYggTmpW,256
+ invoke WideCharToMultiByte,65001,0,accountUiYggTmpW,-1,yggLoginPass,256,0,0
+ mov edi,accountUiYggTmpW
+ xor eax,eax
+ mov ecx,512
+ rep stosw
+ ret
+endp
+proc AccountUiYggLogin
+ cmp [busy],0
+ jne .done
+ stdcall AccountUiYggReadCreds
+ cmp byte [yggServerInput],0
+ je .badUrl
+ cmp byte [yggLoginUser],0
+ je .needCreds
+ cmp byte [yggLoginPass],0
+ je .needCreds
+ stdcall EnsureSettingsIni
+ invoke MultiByteToWideChar,65001,0,yggServerInput,-1,accountUiYggTmpW,512
+ invoke WritePrivateProfileStringW,sectionName,kYggServer,accountUiYggTmpW,iniPath
+ stdcall AccountUiReleaseImage
+ mov [onlineMode],2
+ mov [skinAction],0
+ mov [accountUiAuthPending],0
+ mov [accountUiYggAction],1
+ mov [accountUiYggPending],1
+ stdcall StartWorker,AccountYggWorker
+ ret
+.badUrl:
+ stdcall YggWipeSecrets
+ stdcall SetStatusA,yggMsgBadUrl
+ invoke InvalidateRect,[hWnd],0,0
+ ret
+.needCreds:
+ stdcall YggWipeSecrets
+ stdcall SetStatusA,yggMsgNeedCreds
+ invoke InvalidateRect,[hWnd],0,0
+.done:
+ ret
+endp
+proc AccountUiYggSwitch
+ cmp [busy],0
+ jne .done
+ cmp [yggReady],1
+ jne .needLogin
+ cmp [yggProfileCount],0
+ je .done
+ invoke SendMessageW,[hYggProfiles],CB_GETCURSEL,0,0
+ cmp eax,-1
+ je .done
+ cmp eax,[yggProfileCount]
+ jae .done
+ cmp eax,[yggSelectedIndex]
+ je .done
+ mov [yggSwitchTarget],eax
+ stdcall AccountUiYggReadCreds
+ stdcall AccountUiReleaseImage
+ mov [onlineMode],2
+ mov [skinAction],0
+ mov [accountUiAuthPending],0
+ mov [accountUiYggAction],2
+ mov [accountUiYggPending],1
+ stdcall StartWorker,AccountYggWorker
+ ret
+.needLogin:
+ stdcall SetStatusA,yggMsgNeedLogin
+ invoke InvalidateRect,[hWnd],0,0
+.done:
+ ret
+endp
+proc AccountUiYggLogout
+ cmp [busy],0
+ jne .done
+ stdcall AccountUiReleaseImage
+ stdcall YggLogout
+ stdcall SkinClear
+ invoke SetWindowTextW,[hYggPass],emptyW
+ mov [accountUiYggPending],0
+ mov [accountUiYggAction],0
+ mov [accountUiPreviewLocal],0
+ stdcall AccountUiIdentity
+ stdcall SyncPage
+ invoke InvalidateRect,[hWnd],0,0
+.done:
+ ret
+endp
+proc AccountUiYggPresetLittleSkin
+ cmp [busy],0
+ jne .done
+ invoke SetWindowTextW,[hYggServer],yggPresetLittleW
+ invoke lstrcpyA,yggServerInput,yggPresetLittleA
+ stdcall EnsureSettingsIni
+ invoke WritePrivateProfileStringW,sectionName,kYggServer,yggPresetLittleW,iniPath
+ invoke InvalidateRect,[hWnd],0,0
+.done:
+ ret
+endp
+proc AccountUiYggOpenSite
+ locals
+  normA rb 512
+ endl
+ cmp byte [yggHomepageUrl],0
+ je .fromInput
+ invoke MultiByteToWideChar,65001,0,yggHomepageUrl,-1,accountUiYggTmpW,512
+ invoke ShellExecuteW,[hWnd],openVerb,accountUiYggTmpW,0,0,SW_SHOWNORMAL
+ ret
+.fromInput:
+ invoke GetWindowTextW,[hYggServer],accountUiYggTmpW,512
+ invoke WideCharToMultiByte,65001,0,accountUiYggTmpW,-1,yggServerInput,512,0,0
+ stdcall YggNormalizeUrl,yggServerInput,addr normA,512
+ test eax,eax
+ jz .defaultLittle
+ invoke MultiByteToWideChar,65001,0,addr normA,-1,accountUiYggTmpW,512
+ invoke ShellExecuteW,[hWnd],openVerb,accountUiYggTmpW,0,0,SW_SHOWNORMAL
+ ret
+.defaultLittle:
+ invoke ShellExecuteW,[hWnd],openVerb,yggLittleHomeW,0,0,SW_SHOWNORMAL
+ ret
+endp
 proc AccountUiCode
  mov word [accountUiCodeW],0
  cmp [accountUiAuthPending],1
@@ -410,6 +658,8 @@ endp
 proc AccountUiRemote,action
  cmp [busy],0
  jne .done
+ cmp [onlineMode],2
+ je .yggRemote
  cmp [authReady],1
  jne .login
  cmp [action],3
@@ -419,6 +669,16 @@ proc AccountUiRemote,action
 .start:
  stdcall AccountUiStartSkin,[action]
  ret
+.yggRemote:
+ cmp [action],1
+ jne .yggWebOnly
+ cmp [yggReady],1
+ jne .login
+ stdcall AccountUiStartSkin,1
+ ret
+.yggWebOnly:
+ invoke lstrcpyW,statusText,sYggSkinWebHint
+ jmp .redraw
 .login:
  invoke lstrcpyW,statusText,sSkinNeedLogin
  jmp .redraw
@@ -662,15 +922,18 @@ proc PaintAccount,dc
  cmp [accountUiTab],1
  je .skin
  stdcall Card,252,185,836,428,18
+ mov [segLabels],sOffline
+ mov [segLabels+4],sOnline
+ mov [segLabels+8],sYggdrasil
+ stdcall Segmented,684,210,380,40,3,6,segLabels,[onlineMode],[fBody]
+ cmp [onlineMode],2
+ je .yggView
  mov eax,sNoAccount
  cmp [authReady],1
  jne @f
  mov eax,accountUiNameW
 @@:
- stdcall Text,[dc],eax,280,216,440,40,[fHeading],T_INK
- mov [segLabels],sOffline
- mov [segLabels+4],sOnline
- stdcall Segmented,744,210,320,40,2,6,segLabels,[onlineMode],[fBody]
+ stdcall Text,[dc],eax,280,214,390,40,[fHeading],T_INK
  cmp [authReady],1
  jne .accountButtons
  stdcall Text,[dc],accountUiUuidLabel,280,276,56,24,[fSmall],T_MUTED
@@ -697,6 +960,50 @@ proc PaintAccount,dc
  je .footer
  stdcall Field,468,546,596,40,[hClient]
  jmp .footer
+.yggView:
+ mov eax,sNoAccount
+ cmp [yggReady],1
+ jne @f
+ mov eax,accountUiNameW
+@@:
+ stdcall Text,[dc],eax,280,204,390,38,[fHeading],T_INK
+ cmp [yggReady],1
+ jne .yggFields
+ stdcall Dot,286,256,A_GREEN
+ stdcall Text,[dc],accountUiYggSubW,296,246,374,20,[fSmall],T_MUTED
+.yggFields:
+ stdcall Text,[dc],sYggServerLabel,280,276,536,20,[fSmall],T_SECOND
+ stdcall Field,280,300,536,38,[hYggServer]
+ stdcall Button,[dc],sYggPresetLittle,828,300,114,38,0
+ stdcall Button,[dc],sYggOpenSite,950,300,114,38,0
+ stdcall Text,[dc],sYggUserLabel,280,354,382,20,[fSmall],T_SECOND
+ stdcall Field,280,378,382,38,[hYggUser]
+ stdcall Text,[dc],sYggPassLabel,682,354,382,20,[fSmall],T_SECOND
+ stdcall Field,682,378,382,38,[hYggPass]
+ stdcall Text,[dc],sYggProfileLabel,280,434,382,20,[fSmall],T_SECOND
+ stdcall Button,[dc],sYggSwitch,682,458,160,36,0
+ mov eax,sYggInjAuto
+ mov edx,A_ORANGE
+ cmp [yggInjectorReady],1
+ jne @f
+ mov eax,sYggInjReady
+ mov edx,A_GREEN
+@@:
+ push eax
+ stdcall Dot,862,476,edx
+ pop eax
+ stdcall Text,[dc],eax,874,464,190,24,[fSmall],T_MUTED
+ mov eax,sYggLogin
+ cmp [accountUiYggPending],1
+ jne @f
+ cmp [busy],0
+ je @f
+ mov eax,sCancelLogin
+@@:
+ stdcall Button,[dc],eax,280,528,200,44,1
+ stdcall Button,[dc],sLogout,500,528,160,44,0
+ stdcall TextDraw,sYggHint,682,530,382,42,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
+ jmp .footer
 .skin:
  stdcall Card,252,185,400,428,18
  stdcall Card,672,185,416,428,18
@@ -720,7 +1027,12 @@ proc PaintAccount,dc
  mov [segLabels],sSkinClassic
  mov [segLabels+4],sSkinSlim
  stdcall Segmented,696,282,368,40,2,12,segLabels,[accountUiModel],[fBody]
- stdcall TextDraw,sSkinLocalNote,696,344,368,50,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
+ mov eax,sSkinLocalNote
+ cmp [onlineMode],2
+ jne @f
+ mov eax,sYggSkinWebHint
+@@:
+ stdcall TextDraw,eax,696,344,368,50,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
  mov eax,sSkinApply
  cmp [busy],0
  je @f
@@ -736,12 +1048,25 @@ proc PaintAccount,dc
  ret
 endp
 proc ClickAccount uses ebx,x,y
- ; Device-code copy / verification remain usable during this sign-in worker.
+ ; Device-code copy / verification / Yggdrasil cancel remain usable during sign-in worker.
  cmp [accountUiTab],0
  jne .busy
- cmp [accountUiAuthPending],1
- jne .busy
  cmp [busy],1
+ jne .busy
+ cmp [accountUiYggPending],1
+ jne .checkMsPending
+ cmp [y],528
+ jb .busy
+ cmp [y],572
+ ja .busy
+ cmp [x],280
+ jb .done
+ cmp [x],480
+ ja .done
+ mov [authCancel],1
+ ret
+.checkMsPending:
+ cmp [accountUiAuthPending],1
  jne .busy
  cmp [y],424
  jb .cancel
@@ -827,18 +1152,27 @@ proc ClickAccount uses ebx,x,y
  cmp [accountUiTab],1
  je .skin
  cmp [y],210
- jb .accountButtons
+ jb .modeBody
  cmp [y],250
- ja .accountButtons
- cmp [x],744
+ ja .modeBody
+ cmp [x],684
  jb .done
  cmp [x],1064
  ja .done
  xor eax,eax
- cmp [x],904
- setae al
+ cmp [x],811
+ jb .setMode
+ mov eax,1
+ cmp [x],935
+ jb .setMode
+ mov eax,2
+.setMode:
  mov [onlineMode],eax
+ stdcall SyncPage
  jmp .redraw
+.modeBody:
+ cmp [onlineMode],2
+ je .yggClicks
 .accountButtons:
  cmp [y],326
  jb .advanced
@@ -868,6 +1202,53 @@ proc ClickAccount uses ebx,x,y
  ja .done
  xor [accountUiAdvanced],1
  stdcall SyncPage
+ ret
+.yggClicks:
+ cmp [y],300
+ jb .yggSwitchRow
+ cmp [y],338
+ ja .yggSwitchRow
+ cmp [x],828
+ jb .done
+ cmp [x],942
+ jbe .yggLittle
+ cmp [x],950
+ jb .done
+ cmp [x],1064
+ ja .done
+ stdcall AccountUiYggOpenSite
+ ret
+.yggLittle:
+ stdcall AccountUiYggPresetLittleSkin
+ ret
+.yggSwitchRow:
+ cmp [y],458
+ jb .yggActionRow
+ cmp [y],494
+ ja .yggActionRow
+ cmp [x],682
+ jb .done
+ cmp [x],842
+ ja .done
+ stdcall AccountUiYggSwitch
+ ret
+.yggActionRow:
+ cmp [y],528
+ jb .done
+ cmp [y],572
+ ja .done
+ cmp [x],280
+ jb .done
+ cmp [x],480
+ jbe .yggLogin
+ cmp [x],500
+ jb .done
+ cmp [x],660
+ ja .done
+ stdcall AccountUiYggLogout
+ ret
+.yggLogin:
+ stdcall AccountUiYggLogin
  ret
 .skin:
  cmp [y],206

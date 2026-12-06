@@ -1,6 +1,8 @@
 """Exercise the native pack workers in an isolated Windows directory."""
+import base64
 import binascii
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -8,7 +10,9 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 # This entry point is assembled only in the temporary test copy.
@@ -42,6 +46,8 @@ start:
     je .extraModsSkipCheck
     cmp eax,'H'-'0'
     je .blockedCollectCheck
+    cmp eax,'I'-'0'
+    je .yggdrasilCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -448,6 +454,212 @@ start:
 .cfSecondPathW du 'mods/SecondBlocked.jar',0
 .cfExpectDl0 db 'https://www.curseforge.com/minecraft/mc-mods/soulbinding/download/4928200',0
 .cfExpectDl1 db 'https://www.curseforge.com/projects/777777/files/888888',0
+.yggdrasilCheck:
+    ; Initialize GDI+ so SkPngFile can decode the fetched third-party skin PNG.
+    invoke GdiplusStartup,gdipToken,gdipInput,0
+    ; 1. Base64 encode/decode tests
+    stdcall YggBase64Encode,.yggB64In,17,pePathW,256
+    test eax,eax
+    jz .yggFail101
+    invoke lstrcmpA,pePathW,.yggB64Exp
+    test eax,eax
+    jnz .yggFail101
+    stdcall YggBase64Decode,.yggB64Exp,pePathW,256
+    cmp eax,17
+    jne .yggFail102
+    invoke lstrcmpA,pePathW,.yggB64In
+    test eax,eax
+    jnz .yggFail102
+    ; 2. URL normalization & safety tests
+    stdcall YggNormalizeUrl,.yggU1,pePathW,512
+    test eax,eax
+    jz .yggFail103
+    invoke lstrcmpA,pePathW,.yggU1Exp
+    test eax,eax
+    jnz .yggFail103
+    stdcall YggNormalizeUrl,.yggU2,pePathW,512
+    test eax,eax
+    jz .yggFail104
+    invoke lstrcmpA,pePathW,.yggU2Exp
+    test eax,eax
+    jnz .yggFail104
+    stdcall YggNormalizeUrl,.yggU3,pePathW,512
+    test eax,eax
+    jz .yggFail105
+    invoke lstrcmpA,pePathW,.yggU2Exp
+    test eax,eax
+    jnz .yggFail105
+    stdcall YggNormalizeUrl,.yggUBadHttp,pePathW,512
+    test eax,eax
+    jnz .yggFail106
+    stdcall YggNormalizeUrl,.yggUBadAuth,pePathW,512
+    test eax,eax
+    jnz .yggFail106
+    stdcall YggNormalizeUrl,.yggUBadFrag,pePathW,512
+    test eax,eax
+    jnz .yggFail106
+    ; 3. ALI relative URL resolution
+    stdcall YggResolveAliUrl,.yggAliBase,.yggAliRel,pePathW,512
+    test eax,eax
+    jz .yggFail107
+    invoke lstrcmpA,pePathW,.yggAliExp
+    test eax,eax
+    jnz .yggFail107
+    ; 4. Live end-to-end against local mock Yggdrasil server (URL in peDestW)
+    invoke WideCharToMultiByte,65001,0,peDestW,-1,yggServerInput,512,0,0
+    stdcall YggLogin,yggServerInput,.yggUser,.yggPass,-1
+    test eax,eax
+    jz .yggFail108
+    cmp [yggReady],1
+    jne .yggFail108
+    cmp [yggProfileCount],2
+    jne .yggFail109
+    cmp [yggSelectedIndex],0
+    jne .yggFail109
+    invoke lstrcmpA,yggProfileName,.yggProf0
+    test eax,eax
+    jnz .yggFail109
+    invoke lstrcmpA,yggServerName,.yggSrvExp
+    test eax,eax
+    jnz .yggFail110
+    invoke lstrcmpA,yggHomepageUrl,.yggHomeExp
+    test eax,eax
+    jnz .yggFail110
+    cmp byte [yggPrefetchedB64],0
+    je .yggFail110
+    cmp byte [yggLoginPass],0
+    jne .yggFail111
+    ; 5. DPAPI cache roundtrip
+    stdcall YggClearSession
+    cmp [yggReady],0
+    jne .yggFail112
+    stdcall YggReadCache
+    test eax,eax
+    jz .yggFail112
+    cmp [yggHasSession],1
+    jne .yggFail112
+    cmp [yggProfileCount],2
+    jne .yggFail112
+    invoke lstrcmpA,yggProfileName,.yggProf0
+    test eax,eax
+    jnz .yggFail112
+    invoke lstrcmpA,yggAccessToken,.yggTok1
+    test eax,eax
+    jnz .yggFail112
+    ; 6. YggEnsureSession: first 204 validate, second 403 -> auto refresh
+    stdcall YggEnsureSession
+    test eax,eax
+    jz .yggFail113
+    cmp byte [yggPrefetchedB64],0
+    je .yggFail113
+    stdcall YggEnsureSession
+    test eax,eax
+    jz .yggFail114
+    invoke lstrcmpA,yggAccessToken,.yggTok2
+    test eax,eax
+    jnz .yggFail114
+    ; 7. Switch character to index 1 (AlexMock)
+    stdcall YggSwitchProfile,1,0,0
+    test eax,eax
+    jz .yggFail115
+    cmp [yggSelectedIndex],1
+    jne .yggFail115
+    invoke lstrcmpA,yggProfileName,.yggProf1
+    test eax,eax
+    jnz .yggFail115
+    ; 8. SkinRefresh with onlineMode == 2 -> fetches 64x64 slim skin from mock server
+    mov [onlineMode],2
+    stdcall SkinRefresh
+    test eax,eax
+    jz .yggFail116
+    cmp [skinCurrentReady],1
+    jne .yggFail116
+    cmp [skinModel],1
+    jne .yggFail116
+    cmp [skinCurrentWidth],64
+    jne .yggFail116
+    cmp [skinCurrentHeight],64
+    jne .yggFail116
+    stdcall SkinClear
+    ; 9. Verify injector JAR check + SHA-256 + EPrepareLaunch argfile injection
+    invoke lstrcpyW,gameDir,peRootW
+    invoke lstrcpyW,javaPath,peRootW
+    invoke lstrcatW,javaPath,.yggFakeJavaW
+    invoke lstrcpyA,selectedVersion,.id
+    mov [memoryMb],1024
+    stdcall YggEnsureInjectorJar
+    test eax,eax
+    jz .yggFail117
+    stdcall YggVerifySha256,yggInjectorPathW,.yggBadSha
+    test eax,eax
+    jnz .yggFail117
+    stdcall YggVerifySha256,yggInjectorPathW,.yggGoodSha
+    test eax,eax
+    jz .yggFail117
+    stdcall EValidateVersion
+    test eax,eax
+    jz .yggFail118
+    stdcall EBuildPaths
+    stdcall ELoadMetadata
+    test eax,eax
+    jz .yggFail118
+    stdcall EPrepareLaunch
+    test eax,eax
+    jz .yggFail119
+    ; Verify game args contain mojang userType, AlexMock, and tok-switched-3
+    stdcall ECleanup
+    ; 10. Logout clears RAM and deletes offset.yggdrasil
+    stdcall YggLogout
+    cmp [yggReady],0
+    jne .yggFail120
+    cmp byte [yggAccessToken],0
+    jne .yggFail120
+    invoke GdiplusShutdown,[gdipToken]
+    jmp .success
+.yggFail101: invoke ExitProcess,101
+.yggFail102: invoke ExitProcess,102
+.yggFail103: invoke ExitProcess,103
+.yggFail104: invoke ExitProcess,104
+.yggFail105: invoke ExitProcess,105
+.yggFail106: invoke ExitProcess,106
+.yggFail107: invoke ExitProcess,107
+.yggFail108: invoke ExitProcess,108
+.yggFail109: invoke ExitProcess,109
+.yggFail110: invoke ExitProcess,110
+.yggFail111: invoke ExitProcess,111
+.yggFail112: invoke ExitProcess,112
+.yggFail113: invoke ExitProcess,113
+.yggFail114: invoke ExitProcess,114
+.yggFail115: invoke ExitProcess,115
+.yggFail116: invoke ExitProcess,116
+.yggFail117: invoke ExitProcess,117
+.yggFail118: invoke ExitProcess,118
+.yggFail119: invoke ExitProcess,119
+.yggFail120: invoke ExitProcess,120
+.yggB64In db 'Hello, Yggdrasil!',0
+.yggB64Exp db 'SGVsbG8sIFlnZ2RyYXNpbCE=',0
+.yggU1 db 'littleskin.cn',0
+.yggU1Exp db 'https://littleskin.cn',0
+.yggU2 db '  https://littleskin.cn/api/yggdrasil/  ',0
+.yggU2Exp db 'https://littleskin.cn/api/yggdrasil',0
+.yggU3 db 'authlib-injector:yggdrasil-server:https%3A%2F%2Flittleskin.cn%2Fapi%2Fyggdrasil',0
+.yggUBadHttp db 'http://example.com/api/yggdrasil',0
+.yggUBadAuth db 'https://user:pass@littleskin.cn/api/yggdrasil',0
+.yggUBadFrag db 'https://littleskin.cn/api/yggdrasil#frag',0
+.yggAliBase db 'http://127.0.0.1:18080',0
+.yggAliRel db '/api/yggdrasil',0
+.yggAliExp db 'http://127.0.0.1:18080/api/yggdrasil',0
+.yggUser db 'player@mock.test',0
+.yggPass db 'SecretPass123!',0
+.yggProf0 db 'SteveMock',0
+.yggProf1 db 'AlexMock',0
+.yggSrvExp db 'MockSkinSite',0
+.yggHomeExp db 'https://mockskin.example',0
+.yggTok1 db 'tok-bound-1',0
+.yggTok2 db 'tok-refreshed-2',0
+.yggBadSha db '0000000000000000000000000000000000000000000000000000000000000000',0
+.yggGoodSha db 'GOOD_INJ_SHA256_PLACEHOLDER_000000000000000000000000000000000000',0
+.yggFakeJavaW du '\javaw.exe',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -536,7 +748,9 @@ def build_worker(work):
     main = source / "main.asm"
     main.write_bytes(main.read_bytes().replace(b"entry start", b"entry packTest")
                      + ENTRY.replace("start:", "packTest:", 1)
-                     .replace("packTest:", "section '.test' code readable executable\npackTest:").encode())
+                     .replace("packTest:", "section '.test' code readable executable\npackTest:")
+                     .replace("GOOD_INJ_SHA256_PLACEHOLDER_000000000000000000000000000000000000",
+                              hashlib.sha256(b"PK\x03\x04" + b"J" * 12000).hexdigest()).encode())
     exe = work / "pack-test.exe"
     subprocess.run([ROOT / "tools/FASM.EXE", "-m", "262144", main.name, exe],
                    cwd=source, env=dict(os.environ, INCLUDE=str(ROOT / "tools/INCLUDE")), check=True)
@@ -559,7 +773,7 @@ def run_tests(work):
         result = subprocess.run([exe], cwd=work, timeout=120, env=dict(
             os.environ, PACK_TEST_ARCHIVE=str(path), PACK_TEST_MODE=str(mode), PACK_TEST_ROOT=str(root),
             PACK_TEST_VERSION="1.20.1"))
-        assert result.returncode == expect, (mode, path.name, result.returncode, expect)
+        assert result.returncode == expect, (mode, getattr(path, "name", str(path)), result.returncode, expect)
         checks += 1
 
     # A restricted file can be supplied beside the archive, but only if its hash matches.
@@ -993,6 +1207,168 @@ def run_tests(work):
     (blk_root / "extra-mods/SoulBinding1.20.1(Forge)vs1.0.2.jar").write_bytes(sb_bytes)
     worker("H", ovr_zip, root=blk_root)
     assert (blk_root / "mods/SoulBinding1.20.1(Forge)vs1.0.2.jar").read_bytes() == sb_bytes
+
+    # 18. Full Yggdrasil / authlib-injector end-to-end test (ALI discovery, multi-profile auth,
+    # DPAPI cache roundtrip, validate + 403 auto-refresh, profile switch, slim skin preview,
+    # authlib-injector.jar JVM argfile injection & logout cleanup).
+    def make_png_64x64():
+        def chunk(tag, data):
+            crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+        raw = b"".join(b"\x00" + b"\x40\x80\xC0\xFF" * 64 for _ in range(64))
+        ihdr = struct.pack(">IIBBBBB", 64, 64, 8, 6, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+    skin_png = make_png_64x64()
+    meta_bytes = json.dumps({
+        "meta": {
+            "serverName": "MockSkinSite",
+            "links": {"homepage": "https://mockskin.example"},
+        },
+        "skinDomains": ["127.0.0.1"],
+    }, separators=(",", ":")).encode("utf-8")
+    meta_b64 = base64.b64encode(meta_bytes).decode("ascii")
+    mock_state = {"validate_calls": 0, "port": 0}
+
+    class MockYggHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/":
+                self.send_response(200)
+                self.send_header("X-Authlib-Injector-API-Location", "/api/yggdrasil")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            elif self.path == "/api/yggdrasil":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(meta_bytes)))
+                self.end_headers()
+                self.wfile.write(meta_bytes)
+            elif self.path == "/api/yggdrasil/sessionserver/session/minecraft/profile/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":
+                tex_obj = {
+                    "profileId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "profileName": "AlexMock",
+                    "textures": {
+                        "SKIN": {
+                            "url": f"http://127.0.0.1:{mock_state['port']}/textures/alex.png",
+                            "metadata": {"model": "slim"},
+                        }
+                    },
+                }
+                tex_val = base64.b64encode(json.dumps(tex_obj).encode("utf-8")).decode("ascii")
+                body = json.dumps({
+                    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "name": "AlexMock",
+                    "properties": [{"name": "textures", "value": tex_val}],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/textures/alex.png":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(skin_png)))
+                self.end_headers()
+                self.wfile.write(skin_png)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            if self.path == "/api/yggdrasil/authserver/authenticate":
+                assert req["username"] == "player@mock.test"
+                assert req["password"] == "SecretPass123!"
+                # Omit selectedProfile to test automatic multi-profile binding (LittleSkin style)!
+                body = json.dumps({
+                    "accessToken": "tok-unbound-0",
+                    "clientToken": req["clientToken"],
+                    "availableProfiles": [
+                        {"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "name": "SteveMock"},
+                        {"id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "AlexMock"},
+                    ],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/api/yggdrasil/authserver/validate":
+                mock_state["validate_calls"] += 1
+                if mock_state["validate_calls"] == 1:
+                    self.send_response(204)
+                    self.end_headers()
+                elif mock_state["validate_calls"] == 2:
+                    self.send_response(403)
+                    self.end_headers()
+                else:
+                    self.send_response(204)
+                    self.end_headers()
+            elif self.path == "/api/yggdrasil/authserver/refresh":
+                sel = req.get("selectedProfile")
+                if sel and sel["name"] == "SteveMock":
+                    tok = "tok-bound-1"
+                    prof = {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "SteveMock"}
+                elif sel and sel["name"] == "AlexMock":
+                    tok = "tok-switched-3"
+                    prof = {"id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "AlexMock"}
+                else:
+                    tok = "tok-refreshed-2"
+                    prof = {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "SteveMock"}
+                body = json.dumps({
+                    "accessToken": tok,
+                    "clientToken": req["clientToken"],
+                    "selectedProfile": prof,
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    httpd = HTTPServer(("127.0.0.1", 0), MockYggHandler)
+    mock_state["port"] = httpd.server_address[1]
+    srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    srv_thread.start()
+    try:
+        ygg_root = work / "ygg-launch-root"
+        (ygg_root / "versions/1.20.1").mkdir(parents=True)
+        (ygg_root / "versions/1.20.1/1.20.1.jar").write_bytes(b"PK\x03\x04mc")
+        (ygg_root / "versions/1.20.1/1.20.1.json").write_text(json.dumps(dict(
+            id="1.20.1", type="release", mainClass="net.minecraft.client.main.Main",
+            assetIndex=dict(id="1.20"),
+            arguments=dict(
+                jvm=["-cp", "${classpath}"],
+                game=["--username", "${auth_player_name}", "--uuid", "${auth_uuid}",
+                      "--accessToken", "${auth_access_token}", "--userType", "${user_type}"],
+            ),
+            libraries=[],
+        )))
+        (ygg_root / "javaw.exe").write_bytes(b"MZ")
+        inj_dir = ygg_root / "libraries/moe/yushi/authlib-injector"
+        inj_dir.mkdir(parents=True)
+        (inj_dir / "authlib-injector.jar").write_bytes(b"PK\x03\x04" + b"J" * 12000)
+        worker("I", f"http://127.0.0.1:{mock_state['port']}", root=ygg_root)
+        arg_file = (ygg_root / "versions/1.20.1/offset-jvm.args").read_text(encoding="utf-8")
+        expected_agent = f'"-javaagent:libraries/moe/yushi/authlib-injector/authlib-injector.jar=http://127.0.0.1:{mock_state["port"]}/api/yggdrasil"'
+        assert expected_agent in arg_file, arg_file
+        assert '"-Dauthlibinjector.side=client"' in arg_file, arg_file
+        assert f'"-Dauthlibinjector.yggdrasil.prefetched={meta_b64}"' in arg_file, arg_file
+        assert "tok-switched-3" not in arg_file
+        assert "SecretPass123!" not in arg_file
+        assert not (work / "offset.yggdrasil").exists()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 

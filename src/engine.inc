@@ -121,6 +121,11 @@ eNewline db 13,10,0
 eLauncher db 'OFFSET',0
 eLauncherVersion db '1.1.0',0
 eUserType db 'msa',0
+eMojangType db 'mojang',0
+eYggAgentPrefix db '-javaagent:',0
+eYggSideArg db '-Dauthlibinjector.side=client',0
+eYggPrefetchPre db '-Dauthlibinjector.yggdrasil.prefetched=',0
+eYggEq db '=',0
 eOfflineToken db '0',0
 eUserProps db '{}',0
 eZeroUuid db '00000000-0000-0000-0000-000000000000',0
@@ -1441,6 +1446,7 @@ proc EIdentity uses ebx esi edi
  mov byte [edi],0
  mov dword [ePlaceholders+6*8+4],eOfflineToken
  mov dword [ePlaceholders+7*8+4],eOfflineType
+ mov dword [ePlaceholders+16*8+4],eEmpty
  mov eax,1
  ret
  .destroy: invoke CryptDestroyHash,[eHashHandle]
@@ -1449,6 +1455,10 @@ proc EIdentity uses ebx esi edi
  xor eax,eax
  ret
  .online:
+if defined OFFSET_YGGDRASIL
+ cmp [onlineMode],2
+ je .yggdrasil
+end if
  cmp [authReady],1
  jne .authbad
  cmp byte [authName],0
@@ -1461,8 +1471,32 @@ proc EIdentity uses ebx esi edi
  invoke lstrcpyA,eUuid,authUuid
  mov dword [ePlaceholders+6*8+4],authToken
  mov dword [ePlaceholders+7*8+4],eUserType
+ mov dword [ePlaceholders+16*8+4],authXuid
  mov eax,1
  ret
+if defined OFFSET_YGGDRASIL
+ .yggdrasil:
+ cmp [yggReady],1
+ jne .yggbad
+ cmp byte [yggProfileName],0
+ je .yggbad
+ cmp byte [yggProfileUuid],0
+ je .yggbad
+ cmp byte [yggAccessToken],0
+ je .yggbad
+ cmp byte [yggApiRoot],0
+ je .yggbad
+ invoke lstrcpyA,eName,yggProfileName
+ invoke lstrcpyA,eUuid,yggProfileUuid
+ mov dword [ePlaceholders+6*8+4],yggAccessToken
+ mov dword [ePlaceholders+7*8+4],eMojangType
+ mov dword [ePlaceholders+16*8+4],eEmpty
+ mov eax,1
+ ret
+ .yggbad: stdcall SetStatusA,yggMsgNeedLogin
+ xor eax,eax
+ ret
+end if
  .authbad: stdcall SetStatusA,eErrAuth
  xor eax,eax
  ret
@@ -2324,6 +2358,36 @@ end if
  stdcall EAppendJava,eBuf
  test eax,eax
  jz .args
+ if defined OFFSET_YGGDRASIL
+ cmp [onlineMode],2
+ jne .yggJvmDone
+ stdcall YggBuildInjectorPath
+ invoke GetFileAttributesW,yggInjectorPathW
+ cmp eax,-1
+ je .args
+ invoke lstrcpyA,eScratch,eYggAgentPrefix
+ cmp [eRuntimeIsolated],0
+ je .yggRelPlain
+ invoke lstrcatA,eScratch,eRuntimeParent
+.yggRelPlain:
+ invoke lstrcatA,eScratch,yggInjRelSlashA
+ invoke lstrcatA,eScratch,eYggEq
+ invoke lstrcatA,eScratch,yggApiRoot
+ stdcall EAppendJava,eScratch
+ test eax,eax
+ jz .args
+ stdcall EAppendJava,eYggSideArg
+ test eax,eax
+ jz .args
+ cmp byte [yggPrefetchedB64],0
+ je .yggJvmDone
+ invoke lstrcpyA,eExpanded,eYggPrefetchPre
+ invoke lstrcatA,eExpanded,yggPrefetchedB64
+ stdcall EAppendJava,eExpanded
+ test eax,eax
+ jz .args
+.yggJvmDone:
+ end if
  stdcall JsonGet,[eMeta],[eRoot],eKeyMain
  test eax,eax
  jz .args
@@ -2407,6 +2471,10 @@ proc EngineLaunch uses ebx esi edi, param
  if defined OFFSET_ACCOUNT_SESSION
  cmp [onlineMode],0
  je .sessionReady
+ if defined OFFSET_YGGDRASIL
+ cmp [onlineMode],2
+ je .yggSession
+ end if
  stdcall AuthEnsureSession
  test eax,eax
  jnz .sessionReady
@@ -2414,6 +2482,24 @@ proc EngineLaunch uses ebx esi edi, param
  mov [logReason],eErrAuth
  end if
  jmp .finished
+ if defined OFFSET_YGGDRASIL
+.yggSession:
+ stdcall YggEnsureSession
+ test eax,eax
+ jz .yggSessionFail
+ stdcall YggEnsureInjectorJar
+ test eax,eax
+ jnz .sessionReady
+ if defined OFFSET_LAUNCH_LOG
+ mov [logReason],yggMsgInjFail
+ end if
+ jmp .finished
+.yggSessionFail:
+ if defined OFFSET_LAUNCH_LOG
+ mov [logReason],yggMsgNeedLogin
+ end if
+ jmp .finished
+ end if
 .sessionReady:
  end if
  stdcall EValidateVersion

@@ -215,6 +215,9 @@ proc LangSet uses ebx esi,index
 .title:
     invoke SendMessageW,[hPackQuery],1501h,0,sPackQueryCue
     invoke SendMessageW,[hPackGame],1501h,0,sPackGameCue
+    if defined hYggServer
+    invoke SendMessageW,[hYggServer],1501h,0,sYggServerCue
+    end if
     stdcall ThemeApply
     ; A language change ends any transition and reveals the current controls.
     ; Sync also rebuilds version-mod list prefixes without changing drafts.

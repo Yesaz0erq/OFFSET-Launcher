@@ -18,6 +18,7 @@ OFFSET_LAUNCH_LOG = 1
 OFFSET_ACCOUNT_SESSION = 1
 OFFSET_LOADER_CHANGE = 1
 OFFSET_BROWSE_DEFAULTS = 1
+OFFSET_YGGDRASIL = 1
 
 WM_STATUS = WM_APP+1
 WM_FINISHED = WM_APP+2
@@ -99,6 +100,7 @@ kVersion du 'Version',0
 kMemory du 'MemoryMiB',0
 kJvmArgs du 'JvmArgs',0
 kClient du 'MicrosoftClientID',0
+kYggServer du 'YggdrasilServer',0
 kMode du 'Online',0
 iniSuffix du '\offset.ini',0
 fmtRam du '%u MiB',0
@@ -210,6 +212,7 @@ start:
     stdcall LangApply
     stdcall ThemeLoad
     stdcall AuthLoad
+    stdcall YggLoad
     stdcall ModsInit
     stdcall SidebarLoad
     stdcall SplashInit
@@ -248,7 +251,10 @@ start:
     invoke ShowWindow,[hWnd],SW_SHOWNORMAL
     invoke UpdateWindow,[hWnd]
     cmp [authHasRefresh],1
+    je .startRestore
+    cmp [yggHasSession],1
     jne .loop
+.startRestore:
     stdcall StartWorker,AccountRestoreWorker
 .loop:
     ; While the interface animates, drain input and render one frame per
@@ -289,6 +295,8 @@ start:
     stdcall AuthInvalidateSession
     stdcall AuthWipeSecrets
     stdcall AuthWipeRefresh
+    stdcall YggClearSession
+    stdcall YggWipeSecrets
     invoke GdipDeletePath,[gridMinorPath]
     invoke GdipDeletePath,[gridMajorPath]
     invoke GdipDeletePen,[gridMinorPen]
@@ -661,6 +669,11 @@ proc PullSettings uses ebx
     stdcall ReadHomeVersion
     invoke GetWindowTextA,[hPlayer],playerName,64
     invoke GetWindowTextA,[hClient],clientId,128
+    cmp [hYggServer],0
+    je @f
+    invoke GetWindowTextW,[hYggServer],textBuffer,512
+    invoke WideCharToMultiByte,65001,0,textBuffer,-1,yggServerInput,512,0,0
+@@:
     invoke GetWindowTextW,[hGameDir],textBuffer,1024
     test eax,eax
     jz .badPath
@@ -858,8 +871,13 @@ proc LoadSettings
     mov [memoryMb],eax
 .mode:
     invoke GetPrivateProfileIntW,sectionName,kMode,0,iniPath
-    and eax,1
+    cmp eax,2
+    jbe @f
+    xor eax,eax
+@@:
     mov [onlineMode],eax
+    invoke GetPrivateProfileStringW,sectionName,kYggServer,emptyW,textBuffer,512,iniPath
+    invoke WideCharToMultiByte,65001,0,textBuffer,-1,yggServerInput,512,0,0
     ret
 endp
 
@@ -913,6 +931,10 @@ proc SaveSettings uses ebx
     invoke WritePrivateProfileStringW,sectionName,kMode,ramText,iniPath
     test eax,eax
     jz .writeFailed
+    invoke MultiByteToWideChar,65001,0,yggServerInput,-1,textBuffer,2048
+    invoke WritePrivateProfileStringW,sectionName,kYggServer,textBuffer,iniPath
+    test eax,eax
+    jz .writeFailed
     stdcall LangSave
     mov eax,1
     ret
@@ -964,6 +986,8 @@ proc KeyInput key
     jne .ctrlKeys
     cmp [detailActive],0
     jne .unhandled
+    cmp [currentPage],2
+    je .accountReturn
     cmp [currentPage],5
     je .packReturn
     cmp [currentPage],4
@@ -984,6 +1008,20 @@ proc KeyInput key
     jne .unhandled
     mov [modOffset],0
     stdcall BeginModSearch
+    mov eax,1
+    ret
+.accountReturn:
+    cmp [accountUiTab],0
+    jne .unhandled
+    cmp [onlineMode],2
+    jne .unhandled
+    invoke GetFocus
+    cmp eax,[hYggPass]
+    je .doYggReturn
+    cmp eax,[hYggUser]
+    jne .unhandled
+.doYggReturn:
+    stdcall AccountUiYggLogin
     mov eax,1
     ret
 .packReturn:
@@ -1167,6 +1205,8 @@ proc StartWorker uses ebx,callback
     je .workerReady
     cmp [callback],AccountSkinWorker
     je .workerReady
+    cmp [callback],AccountYggWorker
+    je .workerReady
     cmp [callback],AccountLoginWorker
     je .accountClient
     cmp [callback],VersionWorker
@@ -1282,13 +1322,27 @@ proc AccountLoginWorker,parameter
     ret
 endp
 proc AccountRestoreWorker,parameter
+    cmp [authHasRefresh],1
+    jne .restoreYgg
     stdcall AuthEnsureSession
-    test eax,eax
-    jz .finish
+.restoreYgg:
+    cmp [yggHasSession],1
+    jne .restoreSkin
+    stdcall YggEnsureSession
+.restoreSkin:
+    cmp [onlineMode],2
+    je .skinYgg
+    cmp [authReady],1
+    jne .finish
     stdcall AccountRefreshSkin
+    jmp .finish
+.skinYgg:
+    cmp [yggReady],1
+    jne .finish
+    stdcall SkinRefresh
 .finish:
     invoke PostMessageW,[hWnd],WM_FINISHED,0,0
-    mov eax,[authReady]
+    mov eax,1
     ret
 endp
 proc AccountRefreshSkin
@@ -2293,12 +2347,29 @@ proc PaintHome uses ebx esi edi
     stdcall Field,278,472,436,38,[hPlayer]
     jmp .session
 .onlineName:
+    cmp [onlineMode],2
+    je .yggName
     stdcall Text,0,sOnline,278,448,420,20,[fSmall],T_SECOND
     stdcall FillRR,278,472,436,38,10,[themeCanvasARGB]
     cmp [authReady],0
     je .notLogged
     stdcall Dot,294,491,A_GREEN
     invoke MultiByteToWideChar,65001,0,authName,-1,accountText,256
+    stdcall Text,0,accountText,306,472,400,38,[fBody],T_INK
+    jmp .session
+.yggName:
+    stdcall Text,0,sYggdrasil,278,448,420,20,[fSmall],T_SECOND
+    stdcall FillRR,278,472,436,38,10,[themeCanvasARGB]
+    cmp [yggReady],0
+    je .notLogged
+    stdcall Dot,294,491,A_GREEN
+    invoke MultiByteToWideChar,65001,0,yggProfileName,-1,accountText,128
+    cmp byte [yggServerName],0
+    je .yggHomeDraw
+    invoke lstrcatW,accountText,accountUiYggSepW
+    invoke MultiByteToWideChar,65001,0,yggServerName,-1,textBuffer,128
+    invoke lstrcatW,accountText,textBuffer
+.yggHomeDraw:
     stdcall Text,0,accountText,306,472,400,38,[fBody],T_INK
     jmp .session
 .notLogged:
@@ -2314,7 +2385,8 @@ proc PaintHome uses ebx esi edi
 @@:
     mov [segLabels],sOffline
     mov [segLabels+4],sOnline
-    stdcall Segmented,786,366,278,36,2,1,segLabels,[onlineMode],[fSmall]
+    mov [segLabels+8],sYggdrasil
+    stdcall Segmented,786,366,278,36,3,1,segLabels,[onlineMode],[fSmall]
     stdcall Text,0,sRamLabel,788,418,140,24,[fSmall],T_SECOND
     cinvoke wsprintfW,ramText,fmtRam,[homeVersionMemory]
     stdcall TextDraw,ramText,900,418,164,24,[fMono],T_INK,DT_RIGHT,0
@@ -2901,8 +2973,13 @@ proc Click uses ebx esi edi,x,y
     cmp [x],1064
     ja .done
     xor eax,eax
-    cmp [x],925
-    setae al
+    cmp [x],879
+    jb .setHomeMode
+    mov eax,1
+    cmp [x],969
+    jb .setHomeMode
+    mov eax,2
+.setHomeMode:
     mov [onlineMode],eax
     stdcall SyncPage
     jmp .done
@@ -3282,6 +3359,7 @@ include 'version_actions.inc'
 include 'version_mods.inc'
 include 'auth.inc'
 include 'skin.inc'
+include 'yggdrasil.inc'
 include 'account_ui.inc'
 include 'mods_ui.inc'
 include 'mod_profile.inc'

@@ -1724,6 +1724,76 @@
       "zh": "全部加载器",
       "en": "All loaders",
       "ja": "すべて"
+    },
+    "sYggdrasil": {
+      "zh": "外置登录",
+      "en": "Yggdrasil",
+      "ja": "外部ログイン"
+    },
+    "sYggLogin": {
+      "zh": "登录",
+      "en": "Sign in",
+      "ja": "サインイン"
+    },
+    "sYggServerLabel": {
+      "zh": "认证服务器地址 (Yggdrasil API)",
+      "en": "Auth server URL (Yggdrasil API)",
+      "ja": "認証サーバー URL (Yggdrasil API)"
+    },
+    "sYggServerCue": {
+      "zh": "例如 https://littleskin.cn/api/yggdrasil 或皮肤站域名",
+      "en": "e.g. https://littleskin.cn/api/yggdrasil or domain",
+      "ja": "例: https://littleskin.cn/api/yggdrasil"
+    },
+    "sYggPresetLittle": {
+      "zh": "LittleSkin",
+      "en": "LittleSkin",
+      "ja": "LittleSkin"
+    },
+    "sYggOpenSite": {
+      "zh": "皮肤站 ↗",
+      "en": "Open site ↗",
+      "ja": "サイト ↗"
+    },
+    "sYggUserLabel": {
+      "zh": "邮箱 / 用户名",
+      "en": "Email or username",
+      "ja": "メール / ユーザー名"
+    },
+    "sYggPassLabel": {
+      "zh": "密码（仅用于验证，不保存）",
+      "en": "Password (never saved)",
+      "ja": "パスワード（保存されません）"
+    },
+    "sYggProfileLabel": {
+      "zh": "游戏角色（支持多角色切换）",
+      "en": "Character profile",
+      "ja": "キャラクター選択"
+    },
+    "sYggSwitch": {
+      "zh": "切换角色",
+      "en": "Switch profile",
+      "ja": "キャラ切替"
+    },
+    "sYggInjReady": {
+      "zh": "authlib-injector 已就绪",
+      "en": "authlib-injector ready",
+      "ja": "authlib-injector 準備完了"
+    },
+    "sYggInjAuto": {
+      "zh": "启动时自动获取验证组件",
+      "en": "Injector auto-downloads on launch",
+      "ja": "起動時にコンポーネントを自動取得"
+    },
+    "sYggHint": {
+      "zh": "支持 LittleSkin、Blessing Skin 及兼容 authlib-injector (ALI) 的皮肤站。",
+      "en": "Supports LittleSkin, Blessing Skin & authlib-injector (ALI) skin servers.",
+      "ja": "LittleSkin・Blessing Skin などの authlib-injector (ALI) 対応サイトに対応。"
+    },
+    "sYggSkinWebHint": {
+      "zh": "外置登录皮肤请在对应皮肤站网页上传；此处支持预览与导出。",
+      "en": "Upload skins on your skin site's web portal; preview & export work here.",
+      "ja": "外部ログインのスキン変更は皮膚サイト上で行えます（プレビュー・書き出し対応）。"
     }
   },
   "status": {
@@ -2690,6 +2760,132 @@
       "zh": "该版本与当前已安装文件相同，无需切换。",
       "en": "Selected version matches the currently installed file.",
       "ja": "選択したバージョンは現在導入済みと同一です。"
+    },
+    "yggMsgDiscover": {
+      "source": "en",
+      "zh": "正在连接第三方皮肤站并识别 API 地址…",
+      "en": "Connecting to third-party skin server...",
+      "ja": "外部スキンサーバーに接続しています…"
+    },
+    "yggMsgAuth": {
+      "source": "en",
+      "zh": "正在验证第三方皮肤站账号…",
+      "en": "Signing in to third-party skin server...",
+      "ja": "外部スキンサーバーで認証しています…"
+    },
+    "yggMsgSwitch": {
+      "source": "en",
+      "zh": "正在切换外置登录角色…",
+      "en": "Switching character profile...",
+      "ja": "キャラクターを切り替えています…"
+    },
+    "yggMsgRestore": {
+      "source": "en",
+      "zh": "正在恢复第三方皮肤站登录状态…",
+      "en": "Restoring third-party skin server session...",
+      "ja": "外部スキンサーバーのセッションを復元しています…"
+    },
+    "yggMsgBadUrl": {
+      "source": "en",
+      "zh": "请输入有效的 HTTPS 皮肤站地址（例如 https://littleskin.cn/api/yggdrasil）。",
+      "en": "Enter a valid HTTPS skin server URL (for example https://littleskin.cn/api/yggdrasil).",
+      "ja": "有効な HTTPS スキンサーバー URL を入力してください。"
+    },
+    "yggMsgNeedCreds": {
+      "source": "en",
+      "zh": "请输入皮肤站账号（邮箱或用户名）与密码。",
+      "en": "Enter your skin site email/username and password.",
+      "ja": "スキンサイトのアカウントとパスワードを入力してください。"
+    },
+    "yggMsgServerFail": {
+      "source": "en",
+      "zh": "无法连接到该皮肤站，或服务器未返回有效的 Yggdrasil 元数据。",
+      "en": "Could not reach the skin server or read valid Yggdrasil metadata.",
+      "ja": "スキンサーバーへ接続できないか、Yggdrasil メタデータを取得できませんでした。"
+    },
+    "yggMsgBadCreds": {
+      "source": "en",
+      "zh": "皮肤站拒绝了登录，请检查邮箱/用户名与密码是否正确。",
+      "en": "Skin server rejected sign-in. Check your email/username and password.",
+      "ja": "認証に失敗しました。アカウントとパスワードを確認してください。"
+    },
+    "yggMsgNoProfile": {
+      "source": "en",
+      "zh": "该皮肤站账号下暂无游戏角色，请先在皮肤站网页创建角色。",
+      "en": "This skin site account has no character profiles. Create a character on the site first.",
+      "ja": "このアカウントにはキャラクターがありません。先にサイトで作成してください。"
+    },
+    "yggMsgNetwork": {
+      "source": "en",
+      "zh": "皮肤站网络请求失败，请检查网络连接后重试。",
+      "en": "Third-party skin server request failed. Check your connection and retry.",
+      "ja": "スキンサーバーへの通信に失敗しました。接続を確認して再試行してください。"
+    },
+    "yggMsgFormat": {
+      "source": "en",
+      "zh": "皮肤站返回了无效或过大的响应数据。",
+      "en": "Skin server returned an invalid or oversized response.",
+      "ja": "スキンサーバーから無効な応答が返されました。"
+    },
+    "yggMsgExpired": {
+      "source": "en",
+      "zh": "第三方皮肤站登录令牌已失效，请在账户页重新登录。",
+      "en": "Third-party skin session expired. Sign in again on the Account page.",
+      "ja": "外部スキンサーバーのセッションが期限切れです。再ログインしてください。"
+    },
+    "yggMsgNeedLogin": {
+      "source": "en",
+      "zh": "请先在账户页登录第三方皮肤站账号，再启动游戏。",
+      "en": "Sign in to your third-party skin site on the Account page before launching.",
+      "ja": "起動前にアカウント画面で外部スキンサーバーへサインインしてください。"
+    },
+    "yggMsgLogout": {
+      "source": "en",
+      "zh": "已退出第三方皮肤站登录并清除本地会话。",
+      "en": "Signed out of third-party skin site. Session cleared.",
+      "ja": "外部スキンサーバーからサインアウトしました。"
+    },
+    "yggMsgSwitchFail": {
+      "source": "en",
+      "zh": "该皮肤站无法免密切换角色，请输入密码后再点击「切换角色」。",
+      "en": "Could not switch character directly. Enter your password and click Switch again.",
+      "ja": "パスワードなしで切り替えできません。パスワードを入力して再度お試しください。"
+    },
+    "yggMsgFetchInj": {
+      "source": "en",
+      "zh": "正在下载并校验 authlib-injector 外置登录组件…",
+      "en": "Downloading authlib-injector component...",
+      "ja": "authlib-injector をダウンロードしています…"
+    },
+    "yggMsgInjFail": {
+      "source": "en",
+      "zh": "无法下载或校验 authlib-injector.jar，请检查网络后重试。",
+      "en": "Could not download or verify authlib-injector.jar. Check your network and retry.",
+      "ja": "authlib-injector.jar の取得または検証に失敗しました。"
+    },
+    "yggMsgCancel": {
+      "source": "en",
+      "zh": "已取消第三方皮肤站登录。",
+      "en": "Third-party sign-in cancelled.",
+      "ja": "外部ログインをキャンセルしました。"
+    },
+    "yggMsgSignedPre": {
+      "source": "en",
+      "zh": "外置登录成功：",
+      "en": "Signed in (Yggdrasil): ",
+      "ja": "外部ログイン完了: "
+    },
+    "yggMsgSwitchedPre": {
+      "source": "en",
+      "zh": "已切换角色：",
+      "en": "Switched character: ",
+      "ja": "キャラクター切替完了: "
+    },
+    "yggMsgSkinFail": {
+      "source": "en",
+      "zh": "暂时无法从皮肤站读取角色皮肤。",
+      "en": "Could not load skin from third-party skin server.",
+      "ja": "外部スキンサーバーからスキンを読み込めませんでした。"
     }
   }
 }

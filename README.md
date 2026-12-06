@@ -23,7 +23,7 @@
   - **Prism-style blocked mod handling**: downloads all available mods first, **automatically opens browser download pages** for distribution-restricted or unreachable mods, and lets you resume seamlessly after downloading or **skip unavailable mods** (generating `missing-mods.txt` with direct download links for manual addition).
 - **Minecraft & Mod-Inspired Themes**: 6 full Light / Dark / System themes with bespoke procedural hero artwork, backdrops, and UI geometry — **Blueprint** (customizable HEX colors), **Minecraft** (3D pixel bevels & Overworld scene), **Create** (brass cogwheels & andesite workshop), **Twilight Forest** (twilight portal & firefly canopy), **Mekanism** (osmium reactor core & cyan HUD), and **Applied Energistics 2** (ME Controller & Fluix crystals).
 - **Responsive Non-Blocking UI**: Switch languages (`中文 / EN / 日本語`), customize themes, inspect logs, and open folders even while downloads or installs are running.
-- **Authentication & Utilities**: Microsoft account login + offline mode, skin viewer/manager, server list status ping, crash & launch log viewer, and automatic local Java detection.
+- **Authentication & Utilities**: Microsoft account login, **third-party skin site / Yggdrasil (`authlib-injector`) authentication** (supports LittleSkin preset, custom HTTPS servers, `X-Authlib-Injector-API-Location` ALI auto-discovery, Base64 prefetched metadata, multi-character profile switching, automatic SHA-256-verified `authlib-injector.jar` caching, DPAPI-encrypted token persistence without storing passwords, and third-party skin preview/export), offline mode, skin viewer/manager, server list status ping, crash & launch log viewer, and automatic local Java detection.
 
 ### Build from Source
 
@@ -54,7 +54,7 @@ Build artifacts are written to `dist/`. Sources live in `src/`, and FASM headers
 - **高兼容整合包导入与导出**：支持 Modrinth、CurseForge、Prism / MultiMC 与 MCBBS 互通，自动创建根目录 `extra-mods/` 文件夹并支持受限模组自动打开网页下载或跳过。
 - **Minecraft 与模组风格多主题**：内置 6 套支持浅色 / 深色 / 跟随系统的完整主题——**蓝图**（支持自定义 HEX 配色）、**Minecraft**（3D 立体方块按钮与分层主世界景观）、**机械动力（Create）**、**暮色森林（Twilight Forest）**、**通用机械（Mekanism）**、**应用能源（AE2）**，每套均配有专属主视觉插画与底纹。
 - **加载不卡界面**：下载或安装进行时仍可自由切换语言、调整个性化主题、浏览日志与打开目录。
-- **账户与实用工具**：Microsoft 正版登录与离线启动、皮肤预览与管理、游戏目录与本机 Java 自动检测、服务器状态列表与崩溃日志查看器。
+- **多种登录方式与实用工具**：支持 **Microsoft 正版登录**、**第三方皮肤站外置登录（Yggdrasil / `authlib-injector`）**（内置 LittleSkin 一键预设、支持自定义 HTTPS 皮肤站与 `X-Authlib-Injector-API-Location` 自动发现、Base64 元数据预取、多角色切换、自动下载并 SHA-256 校验 `authlib-injector.jar`、Windows DPAPI 加密会话且绝不保存明文密码、外置皮肤预览与导出）以及离线启动；另含皮肤预览管理、游戏目录与本机 Java 自动检测、服务器状态列表与崩溃日志查看器。
 
 ### 整合包互通
 

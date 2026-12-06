@@ -65,6 +65,7 @@ import shell32,ShellExecuteW,'ShellExecuteW',SHCreateItemFromParsingName,'SHCrea
 import advapi32,\
  CryptAcquireContextW,'CryptAcquireContextW',CryptCreateHash,'CryptCreateHash',CryptHashData,'CryptHashData',\
  CryptGetHashParam,'CryptGetHashParam',CryptDestroyHash,'CryptDestroyHash',CryptReleaseContext,'CryptReleaseContext',\
+ CryptGenRandom,'CryptGenRandom',\
  RegOpenKeyExW,'RegOpenKeyExW',RegQueryValueExW,'RegQueryValueExW',RegCloseKey,'RegCloseKey'
 import winhttp,\
  WinHttpOpen,'WinHttpOpen',WinHttpConnect,'WinHttpConnect',WinHttpOpenRequest,'WinHttpOpenRequest',\
