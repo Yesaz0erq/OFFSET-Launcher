@@ -3042,9 +3042,9 @@
     },
     "liMsgImportDoneMods": {
       "source": "en",
-      "zh": "完整版本包导入完成（共 %u 个模组）并已切换，可直接启动！",
-      "en": "Complete version package imported (%u mods) and activated! Ready to play.",
-      "ja": "完全パッケージ（Mod %u 件）を導入・切替しました。そのまま起動できます！"
+      "zh": "完整版本包导入完成（共 %u 个模组，已直接复制 %u 个文件）并已切换，可直接启动！",
+      "en": "Complete version package imported (%u mods, %u files copied) and activated! Ready to play.",
+      "ja": "完全パッケージ（Mod %u 件・%u ファイル複製）を導入・切替しました。そのまま起動できます！"
     },
     "liMsgImportFail": {
       "source": "en",

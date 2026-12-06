@@ -1911,12 +1911,29 @@ def run_tests(work):
     assert "-Djava.library.path=" in arg_text, arg_text
 
     # 22. Mode M: Modern Forge fmlloader detection, HMCL unmerged patches[] rejection,
-    # PCL shared .minecraft/mods over empty ver/mods, Prism empty .minecraft/ vs populated minecraft/mods/.
+    # PCL shared .minecraft/mods + version-local config/kubejs/assets/screenshots/long paths verbatim copy,
+    # Prism empty .minecraft/ vs populated minecraft/mods/.
     m_pcl = work / "m-pcl-root"
     m_ver = "modern-forge-1.20.1"
     m_vdir = m_pcl / "versions" / m_ver
     (m_vdir / "mods").mkdir(parents=True)  # EMPTY mods/ dir inside version folder!
     (m_vdir / "options.txt").write_text("lang:zh_cn\n")  # leftover options.txt must NOT hide shared .minecraft/mods!
+    (m_vdir / "config/fancymenu/assets").mkdir(parents=True)
+    (m_vdir / "config/fancymenu/assets/bg.png").write_bytes(b"PNG-BG")
+    (m_vdir / "config/mod/cache").mkdir(parents=True)
+    (m_vdir / "config/mod/cache/c.dat").write_bytes(b"CFG-CACHE")
+    (m_vdir / "kubejs/assets/gtceu/textures/block").mkdir(parents=True)
+    (m_vdir / "kubejs/assets/gtceu/textures/block/a.png").write_bytes(b"KJS-TEX")
+    (m_vdir / "screenshots").mkdir(parents=True)
+    (m_vdir / "screenshots/shot.png").write_bytes(b"SHOT")
+    (m_vdir / "shaderpacks").mkdir(parents=True)  # empty folder must be preserved!
+    (m_vdir / "accounts.json").write_bytes(b"SECRET-ACCT")  # must NEVER be copied!
+    (m_vdir / "offset.yggdrasil").write_bytes(b"SECRET-YGG")  # must NEVER be copied!
+    # Also create a >260-character nested path under kubejs/assets/ to verify \\?\ long-path verbatim copy!
+    long_rel = Path("kubejs/assets") / ("seg_" + "a" * 55) / ("seg_" + "b" * 55) / ("seg_" + "c" * 55) / ("seg_" + "d" * 55)
+    long_src_dir = Path("\\\\?\\" + str((m_vdir / long_rel).resolve()))
+    long_src_dir.mkdir(parents=True, exist_ok=True)
+    (long_src_dir / "deep.json").write_bytes(b'{"long":true}')
     (m_pcl / "mods").mkdir(parents=True)
     (m_pcl / "mods/shared-mod1.jar").write_bytes(b"PK\x03\x04mod1")
     (m_pcl / "mods/shared-mod2.jar").write_bytes(b"PK\x03\x04mod2")
@@ -1986,6 +2003,16 @@ def run_tests(work):
     m_out = work / "m-imported/ModernForgeOut"
     assert (m_out / "mods/shared-mod1.jar").read_bytes() == b"PK\x03\x04mod1"
     assert (m_out / "mods/shared-mod2.jar").read_bytes() == b"PK\x03\x04mod2"
+    assert (m_out / "options.txt").read_text() == "lang:zh_cn\n"
+    assert (m_out / "config/fancymenu/assets/bg.png").read_bytes() == b"PNG-BG"
+    assert (m_out / "config/mod/cache/c.dat").read_bytes() == b"CFG-CACHE"
+    assert (m_out / "kubejs/assets/gtceu/textures/block/a.png").read_bytes() == b"KJS-TEX"
+    assert (m_out / "screenshots/shot.png").read_bytes() == b"SHOT"
+    assert (m_out / "shaderpacks").is_dir()
+    assert not (m_out / "accounts.json").exists()
+    assert not (m_out / "offset.yggdrasil").exists()
+    long_dst_file = Path("\\\\?\\" + str((m_out / long_rel / "deep.json").resolve()))
+    assert long_dst_file.read_bytes() == b'{"long":true}'
     assert (m_out / "libraries/net/minecraftforge/fmlloader/1.20.1-47.4.13/fmlloader-1.20.1-47.4.13.jar").is_file()
 
     # 23. Mode N: Delete modpack (PackTrash with collision numbering + PackDeletePermanent + security rejections).
@@ -2006,6 +2033,10 @@ def run_tests(work):
     ro_file = n_inst / "PermPack/mods/readonly.jar"
     ro_file.write_bytes(b"perm-ro")
     os.chmod(ro_file, 0o444)
+    # Also place a >260-char nested file in PermPack to verify LiRemoveTree long-path deletion!
+    perm_long_dir = Path("\\\\?\\" + str((n_inst / "PermPack" / long_rel).resolve()))
+    perm_long_dir.mkdir(parents=True, exist_ok=True)
+    (perm_long_dir / "deep-del.json").write_bytes(b"{}")
     # Second instances root with pre-existing .offset-pack-trash\TrashPack to verify collision numbering -> "TrashPack (2)"
     n_inst2 = work / "n-instances-2"
     (n_inst2 / ".offset-pack-trash/TrashPack").mkdir(parents=True)

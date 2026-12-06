@@ -119,8 +119,20 @@ liFmtNeoLgJavaA  db 'net/neoforged/javafmllanguage/%s-%s/javafmllanguage-%s-%s.j
 liFmtNeoLgLowA   db 'net/neoforged/lowcodelanguage/%s-%s/lowcodelanguage-%s-%s.jar',0
 liFmtNeoLgMcA    db 'net/neoforged/mclanguage/%s-%s/mclanguage-%s-%s.jar',0
 liNatDashSuffixW du '-natives',0
+liLongPrefixW    du 92,92,'?',92,0
+liLongUncW       du 92,92,'?',92,'UNC',92,0
+liRootVersionsW  du 'versions',0
+liRootLibsW      du 'libraries',0
+liRootAssetsW    du 'assets',0
+liRootLogsW      du 'logs',0
+liRootCrashW     du 'crash-reports',0
+liSensNames      dd peSkipAccounts,peSkipLauncherAccounts,peSkipTokens,peSkipAuth,peSkipCredentials,peSkipSession,peSkipCf
+                 dd peSkipSingleToken,peSkipTokenText,peSkipAccess,peSkipRefresh,peSkipEnv
+                 dd peSkipAccount,peSkipAccountNew,peSkipYgg
+liSensNamesEnd:
 liHasNatives     dd 0
 liImportedMods   dd 0
+liDataFiles      dd 0
 liUidNeoForge2   db 'net.neoforged.forge',0
 liIntermedA      db 'net.fabricmc:intermediary:',0
 liQuiltHashA     db 'org.quiltmc:hashed:',0
@@ -137,7 +149,7 @@ liMsgImportStart db 'Importing complete version package...',0
 liMsgCopyLibs    db 'Copying version libraries and assets from source launcher...',0
 liMsgCopyData    db 'Copying mods, configs, resource packs and saves...',0
 liMsgImportDone  db 'Complete version package imported! Switch to Installed to launch.',0
-liMsgImportDoneMods db 'Complete version package imported (%u mods) and activated! Ready to play.',0
+liMsgImportDoneMods db 'Complete version package imported (%u mods, %u files copied) and activated! Ready to play.',0
 liMsgImportFail  db 'Failed to import version package. Source launcher was not modified.',0
 liMsgNeedSelect  db 'Select a version or instance from the list first.',0
 liMsgCancel      db 'Complete package import cancelled.',0
@@ -150,6 +162,8 @@ liStageDirW      rw 1024
 liTmpPathW       rw 2048
 liTmpPath2W      rw 2048
 liTmpPath3W      rw 2048
+liWinSrcW        rw 1056
+liWinDstW        rw 1056
 liTmpA           rb 4096
 liTmp2A          rb 512
 liStatusBufA     rb 256
@@ -242,10 +256,130 @@ proc LiCleanRoot uses ebx esi edi,srcW,dstW
  ret
 endp
 
+; Convert any path into a canonical Win32 path, adding \\?\ (or \\?\UNC\) when >= 240
+; UTF-16 units so deeply nested modpack trees (kubejs/assets/..., config/...) never fail MAX_PATH.
+proc LiMakeWinPathW uses esi edi,inW,outW
+ locals
+  canon rw 1056
+ endl
+ mov esi,[inW]
+ mov edi,[outW]
+ cmp word [esi],92
+ jne .canonPath
+ cmp word [esi+2],92
+ jne .canonPath
+ cmp word [esi+4],'?'
+ jne .canonPath
+ cmp word [esi+6],92
+ je .plain
+.canonPath:
+ invoke GetFullPathNameW,esi,1040,addr canon,0
+ test eax,eax
+ jz .chkLenRaw
+ cmp eax,1040
+ jae .chkLenRaw
+ lea esi,[canon]
+ jmp .chkLen
+.chkLenRaw:
+ invoke lstrlenW,esi
+.chkLen:
+ cmp eax,240
+ jb .plain
+ cmp eax,1040
+ ja .plain
+ cmp word [esi],92
+ jne .chkDrive
+ cmp word [esi+2],92
+ jne .chkDrive
+ invoke lstrcpyW,edi,liLongUncW
+ lea eax,[esi+4]
+ invoke lstrcatW,edi,eax
+ ret
+.chkDrive:
+ cmp word [esi+2],':'
+ jne .plain
+ invoke lstrcpyW,edi,liLongPrefixW
+ invoke lstrcatW,edi,esi
+ ret
+.plain:
+ invoke lstrcpyW,edi,esi
+ ret
+endp
+
+; Ensure directory exists even for > 260 character paths (using \\?\ prefix).
+proc LiEnsureDirLong uses ebx esi edi,dirW
+ locals
+  buf rw 1056
+ endl
+ invoke lstrlenW,[dirW]
+ test eax,eax
+ jz .bad
+ cmp eax,240
+ jb .shortPath
+ cmp eax,1040
+ ja .bad
+ stdcall LiMakeWinPathW,[dirW],addr buf
+ lea esi,[buf]
+ cmp word [esi+10],':'
+ jne .unc
+ cmp word [esi+12],92
+ jne .bad
+ add esi,14
+ jmp .walk
+.unc:
+ add esi,16
+ xor ecx,ecx
+.skipUnc:
+ mov ax,[esi]
+ test ax,ax
+ jz .final
+ cmp ax,92
+ jne .nextUnc
+ inc ecx
+ add esi,2
+ cmp ecx,2
+ jb .skipUnc
+ jmp .walk
+.nextUnc:
+ add esi,2
+ jmp .skipUnc
+.walk:
+ mov ax,[esi]
+ test ax,ax
+ jz .final
+ cmp ax,92
+ jne .adv
+ mov word [esi],0
+ invoke CreateDirectoryW,addr buf,0
+ mov word [esi],92
+.adv:
+ add esi,2
+ jmp .walk
+.final:
+ invoke CreateDirectoryW,addr buf,0
+ invoke GetFileAttributesW,addr buf
+ cmp eax,-1
+ je .bad
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jz .bad
+ mov eax,1
+ ret
+.shortPath:
+ stdcall EnsureDirectory,[dirW]
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
 ; Reparse-tolerant directory / file checks for read-only source launcher scanning
-; (works cleanly on OneDrive-synced Desktop/Documents folders and user junctions).
+; (works cleanly on OneDrive-synced Desktop/Documents folders, junctions, and long paths).
 proc LiIsDir,pathW
- invoke GetFileAttributesW,[pathW]
+ locals
+  winP rw 1056
+ endl
+ stdcall LiMakeWinPathW,[pathW],addr winP
+ invoke GetFileAttributesW,addr winP
  cmp eax,-1
  je .no
  test eax,FILE_ATTRIBUTE_DIRECTORY
@@ -258,7 +392,11 @@ proc LiIsDir,pathW
 endp
 
 proc LiIsFile,pathW
- invoke GetFileAttributesW,[pathW]
+ locals
+  winP rw 1056
+ endl
+ stdcall LiMakeWinPathW,[pathW],addr winP
+ invoke GetFileAttributesW,addr winP
  cmp eax,-1
  je .no
  test eax,FILE_ATTRIBUTE_DIRECTORY
@@ -1434,8 +1572,95 @@ proc LiCopyMissingFile uses ebx esi edi,srcW,dstW
  ret
 endp
 
-; Check if a root-level directory/file inside a source game dir should be skipped.
+; Return 1 ONLY for sensitive credentials / private OFFSET state (checked at all depths).
+; Never skips modpack content such as kubejs/assets, config/*/cache, screenshots, or .fabric!
+proc LiSkipSensitive uses ebx esi edi,nameW
+ mov esi,[nameW]
+ cmp word [esi],'.'
+ jne .acct
+ add esi,2
+ mov edi,.dotOffset
+ mov ecx,6
+.offLoop:
+ lodsw
+ or ax,20h
+ test ah,ah
+ jnz .acct
+ cmp al,[edi]
+ jne .acct
+ inc edi
+ loop .offLoop
+ jmp .skip
+.acct:
+ mov esi,[nameW]
+ mov edi,.acctPre
+ mov ecx,14
+.acctLoop:
+ lodsw
+ or ax,20h
+ test ah,ah
+ jnz .ygg
+ cmp al,[edi]
+ jne .ygg
+ inc edi
+ loop .acctLoop
+ cmp word [esi],'.'
+ je .skip
+.ygg:
+ mov esi,[nameW]
+ mov edi,.yggPre
+ mov ecx,16
+.yggLoop:
+ lodsw
+ or ax,20h
+ test ah,ah
+ jnz .known
+ cmp al,[edi]
+ jne .known
+ inc edi
+ loop .yggLoop
+ cmp word [esi],'.'
+ je .skip
+.known:
+ xor ebx,ebx
+.loop:
+ cmp ebx,(liSensNamesEnd-liSensNames)/4
+ jae .keep
+ invoke lstrcmpiW,[nameW],dword [liSensNames+ebx*4]
+ test eax,eax
+ jz .skip
+ inc ebx
+ jmp .loop
+.keep:
+ xor eax,eax
+ ret
+.skip:
+ mov eax,1
+ ret
+.dotOffset db 'offset',0
+.acctPre db 'offset.account',0
+.yggPre db 'offset.yggdrasil',0
+endp
+
+; Check if a root-level (depth == 0) launcher-core directory/file should be skipped.
+; Game data (mods, config, defaultconfigs, kubejs, scripts, saves, resourcepacks, shaderpacks,
+; screenshots, options.txt, servers.dat, etc.) is ALWAYS copied verbatim.
 proc LiSkipRootEntry uses ebx esi edi,nameW,verLeafW
+ invoke lstrcmpiW,[nameW],liRootVersionsW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liRootLibsW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liRootAssetsW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liRootLogsW
+ test eax,eax
+ jz .skip
+ invoke lstrcmpiW,[nameW],liRootCrashW
+ test eax,eax
+ jz .skip
  invoke lstrcmpiW,[nameW],liPclDirW
  test eax,eax
  jz .skip
@@ -1492,7 +1717,7 @@ proc LiSkipRootEntry uses ebx esi edi,nameW,verLeafW
  test eax,eax
  jz .skip
 .chkVer:
- ; Skip <verLeaf>.json and <verLeaf>.jar when copying from a version-isolated PCL folder
+ ; Skip <verLeaf>.json, <verLeaf>.jar, and <verLeaf>-natives when copying from a PCL version dir
  cmp [verLeafW],0
  je .keep
  invoke lstrcpyW,liTmpPath3W,[verLeafW]
@@ -1505,6 +1730,11 @@ proc LiSkipRootEntry uses ebx esi edi,nameW,verLeafW
  invoke lstrcmpiW,[nameW],liTmpPath3W
  test eax,eax
  jz .skip
+ invoke lstrcpyW,liTmpPath3W,[verLeafW]
+ invoke lstrcatW,liTmpPath3W,liNatDashSuffixW
+ invoke lstrcmpiW,[nameW],liTmpPath3W
+ test eax,eax
+ jz .skip
 .keep:
  xor eax,eax
  ret
@@ -1513,12 +1743,13 @@ proc LiSkipRootEntry uses ebx esi edi,nameW,verLeafW
  ret
 endp
 
-; Safe recursive directory copy for instance game data (mods, config, saves, shaders, etc.).
-; Never follows symlinks/reparse points and omits sensitive/launcher-owned files at all depths.
-proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
+; Direct verbatim recursive directory copy for source launcher version files
+; (mods, config, defaultconfigs, kubejs/assets, saves, resourcepacks, shaderpacks, options.txt...).
+; Supports >260-char paths (\\?\), preserves empty directories, tolerates OneDrive / top-level
+; junctions and locked files (session.lock), while never copying sensitive credentials.
+proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth,noOverwrite
  locals
   find WIN32_FIND_DATAW
-  pattern rw 1024
   subSrc rw 1024
   subDst rw 1024
   fh dd ?
@@ -1526,8 +1757,8 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  endl
  mov [fh],-1
  mov [ok],0
- cmp [depth],20
- ja .done
+ cmp [depth],48
+ ja .emptyOk
  stdcall LiCancelled
  test eax,eax
  jnz .done
@@ -1535,18 +1766,20 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  test eax,eax
  jz .emptyOk
  invoke lstrlenW,[srcDirW]
- cmp eax,950
- ja .done
+ cmp eax,1000
+ ja .emptyOk
  invoke lstrlenW,[dstDirW]
- cmp eax,950
- ja .done
- invoke lstrcpyW,addr pattern,[srcDirW]
- invoke lstrcatW,addr pattern,liWildW
- invoke FindFirstFileW,addr pattern,addr find
+ cmp eax,1000
+ ja .emptyOk
+ stdcall LiMakeWinPathW,[srcDirW],liWinSrcW
+ invoke lstrcatW,liWinSrcW,liWildW
+ invoke FindFirstFileW,liWinSrcW,addr find
  cmp eax,-1
  jne .opened
  invoke GetLastError
  cmp eax,2
+ je .emptyOk
+ cmp eax,3
  je .emptyOk
  cmp eax,18
  je .emptyOk
@@ -1579,7 +1812,7 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  cmp [find.dwReserved0],0A0000003h
  je .next
 .skipFileChk:
- stdcall PeSkipName,addr find.cFileName
+ stdcall LiSkipSensitive,addr find.cFileName
  test eax,eax
  jnz .next
  cmp [depth],0
@@ -1592,13 +1825,13 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  mov ebx,eax
  invoke lstrlenW,addr find.cFileName
  add eax,ebx
- cmp eax,980
+ cmp eax,1010
  ja .next
  invoke lstrlenW,[dstDirW]
  mov ebx,eax
  invoke lstrlenW,addr find.cFileName
  add eax,ebx
- cmp eax,980
+ cmp eax,1010
  ja .next
  invoke lstrcpyW,addr subSrc,[srcDirW]
  invoke lstrcatW,addr subSrc,liSlashW
@@ -1608,20 +1841,45 @@ proc LiCopyTree uses ebx esi edi,srcDirW,dstDirW,verLeafW,depth
  invoke lstrcatW,addr subDst,addr find.cFileName
  test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
  jz .copyFile
+ stdcall LiEnsureDirLong,addr subDst
  mov eax,[depth]
  inc eax
- stdcall LiCopyTree,addr subSrc,addr subDst,[verLeafW],eax
+ stdcall LiCopyTree,addr subSrc,addr subDst,[verLeafW],eax,[noOverwrite]
  test eax,eax
  jz .done
  jmp .next
 .copyFile:
- stdcall EnsureDirectory,[dstDirW]
+ stdcall LiEnsureDirLong,[dstDirW]
  test eax,eax
  jz .done
- invoke CopyFileW,addr subSrc,addr subDst,0
+ stdcall LiMakeWinPathW,addr subSrc,liWinSrcW
+ stdcall LiMakeWinPathW,addr subDst,liWinDstW
+ invoke CopyFileW,liWinSrcW,liWinDstW,[noOverwrite]
+ test eax,eax
+ jnz .copiedOk
+ invoke GetLastError
+ cmp [noOverwrite],0
+ je .chkCopyErr
+ cmp eax,80
+ je .next
+ cmp eax,183
+ je .next
+.chkCopyErr:
+ cmp eax,32
+ je .next
+ cmp eax,33
+ je .next
+ cmp eax,5
+ jne .done
+ cmp [noOverwrite],0
+ jne .next
+ invoke SetFileAttributesW,liWinDstW,FILE_ATTRIBUTE_NORMAL
+ invoke CopyFileW,liWinSrcW,liWinDstW,0
  test eax,eax
  jz .done
+.copiedOk:
  inc [liCopiedFiles]
+ inc [liDataFiles]
 .next:
  invoke FindNextFileW,[fh],addr find
  test eax,eax
@@ -1818,7 +2076,7 @@ proc LiCopyVersionNatives uses ebx esi edi,srcVerDirW,leafW,dstVerDirW
  test eax,eax
  jz .none
 .doCopy:
- stdcall LiCopyTree,addr srcNat,addr dstNat,0,0
+ stdcall LiCopyTree,addr srcNat,addr dstNat,0,1,0
  mov eax,1
  ret
 .none:
@@ -2436,23 +2694,26 @@ proc LiMakeSafeVersionId uses esi edi,nameA,baseA,outIdA
  ret
 endp
 
-; Recursively remove staging folder on failure (never follows symlinks).
+; Recursively remove staging / modpack folder without following symlinks (long-path safe).
 proc LiRemoveTree uses ebx esi edi,dirW,depth
  locals
   find WIN32_FIND_DATAW
-  pat rw 1024
   child rw 1024
   fh dd ?
  endl
  mov [fh],-1
- cmp [depth],32
+ cmp [depth],48
  ja .done
- stdcall PackUiDirectory,[dirW]
- test eax,eax
+ stdcall LiMakeWinPathW,[dirW],liWinSrcW
+ invoke GetFileAttributesW,liWinSrcW
+ cmp eax,-1
+ je .done
+ test eax,400h
+ jnz .done
+ test eax,FILE_ATTRIBUTE_DIRECTORY
  jz .done
- invoke lstrcpyW,addr pat,[dirW]
- invoke lstrcatW,addr pat,liWildW
- invoke FindFirstFileW,addr pat,addr find
+ invoke lstrcatW,liWinSrcW,liWildW
+ invoke FindFirstFileW,liWinSrcW,addr find
  cmp eax,-1
  je .rmDir
  mov [fh],eax
@@ -2466,6 +2727,12 @@ proc LiRemoveTree uses ebx esi edi,dirW,depth
  cmp word [find.cFileName+4],0
  je .next
 .del:
+ invoke lstrlenW,[dirW]
+ mov ebx,eax
+ invoke lstrlenW,addr find.cFileName
+ add eax,ebx
+ cmp eax,1010
+ ja .next
  invoke lstrcpyW,addr child,[dirW]
  invoke lstrcatW,addr child,liSlashW
  invoke lstrcatW,addr child,addr find.cFileName
@@ -2478,16 +2745,18 @@ proc LiRemoveTree uses ebx esi edi,dirW,depth
  stdcall LiRemoveTree,addr child,eax
  jmp .next
 .file:
- invoke SetFileAttributesW,addr child,FILE_ATTRIBUTE_NORMAL
- invoke DeleteFileW,addr child
+ stdcall LiMakeWinPathW,addr child,liWinDstW
+ invoke SetFileAttributesW,liWinDstW,FILE_ATTRIBUTE_NORMAL
+ invoke DeleteFileW,liWinDstW
 .next:
  invoke FindNextFileW,[fh],addr find
  test eax,eax
  jnz .loop
  invoke FindClose,[fh]
 .rmDir:
- invoke SetFileAttributesW,[dirW],FILE_ATTRIBUTE_NORMAL
- invoke RemoveDirectoryW,[dirW]
+ stdcall LiMakeWinPathW,[dirW],liWinDstW
+ invoke SetFileAttributesW,liWinDstW,FILE_ATTRIBUTE_NORMAL
+ invoke RemoveDirectoryW,liWinDstW
 .done:
  ret
 endp
@@ -2670,6 +2939,7 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  test eax,eax
  jnz .cancel
  stdcall SetStatusA,liMsgCopyData
+ mov [liDataFiles],0
  mov esi,[rec]
  lea eax,[esi+LI_DATA_DIR_W]
  lea ebx,[esi+LI_VER_LEAF_W]
@@ -2677,57 +2947,77 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  jne @f
  xor ebx,ebx
 @@:
- stdcall LiCopyTree,eax,pkStage,ebx,0
+ ; 1. Direct verbatim copy of primary version/instance data folder (mods, config, kubejs, saves, etc.)
+ stdcall LiCopyTree,eax,pkStage,ebx,0,0
  test eax,eax
  jz .fail
- ; Safety net: if pkStage\mods has no files yet, check alternate mod locations
- ; (PCL isolated ver\mods, ver\game\mods, shared .minecraft\mods, Prism .minecraft/minecraft\mods)
- stdcall LiSubDirHasFiles,pkStage,liModsSubW
- test eax,eax
- jnz .modsChecked
+ ; 2. Merge-copy complementary source folders so split files (e.g. Prism .minecraft + minecraft,
+ ;    or PCL shared .minecraft\mods + version-local versions\<ver>\config & saves) are NEVER missed!
  mov esi,[rec]
  cmp dword [esi+LI_TYPE],LI_TYPE_PRISM
- jne .chkPclMods
- lea eax,[esi+LI_SRC_DIR_W]
- invoke lstrcpyW,liTmpPathW,eax
- invoke lstrcatW,liTmpPathW,liAltMcW
- invoke lstrcatW,liTmpPathW,liModsSubW
- stdcall LiDirHasFiles,liTmpPathW
- test eax,eax
- jnz .copyFallbackMods
+ jne .mergePclData
+ ; Prism: also merge the alternate game folder (.minecraft <-> minecraft) without overwriting primary
  lea eax,[esi+LI_SRC_DIR_W]
  invoke lstrcpyW,liTmpPathW,eax
  invoke lstrcatW,liTmpPathW,liDotMcW
- invoke lstrcatW,liTmpPathW,liModsSubW
- stdcall LiDirHasFiles,liTmpPathW
+ lea ebx,[esi+LI_DATA_DIR_W]
+ invoke lstrcmpiW,liTmpPathW,ebx
  test eax,eax
- jnz .copyFallbackMods
- jmp .modsChecked
-.chkPclMods:
+ jnz .prismMergeAlt
  lea eax,[esi+LI_SRC_DIR_W]
  invoke lstrcpyW,liTmpPathW,eax
- invoke lstrcatW,liTmpPathW,liModsSubW
- stdcall LiDirHasFiles,liTmpPathW
+ invoke lstrcatW,liTmpPathW,liAltMcW
+.prismMergeAlt:
+ stdcall LiIsDir,liTmpPathW
  test eax,eax
- jnz .copyFallbackMods
+ jz .modsChecked
+ stdcall LiCopyTree,liTmpPathW,pkStage,0,0,1
+ jmp .modsChecked
+.mergePclData:
+ cmp dword [esi+LI_ISOLATED],0
+ jne .pclIsolatedMerge
+ ; Shared .minecraft was primary: ALSO overlay versions\<ver>\ and versions\<ver>\game\
+ ; so version-specific config, saves, kubejs, options.txt, etc. are copied directly too!
+ lea eax,[esi+LI_SRC_DIR_W]
+ lea ebx,[esi+LI_VER_LEAF_W]
+ stdcall LiCopyTree,eax,pkStage,ebx,0,0
+ mov esi,[rec]
  lea eax,[esi+LI_SRC_DIR_W]
  invoke lstrcpyW,liTmpPathW,eax
  invoke lstrcatW,liTmpPathW,liGameSubW
- invoke lstrcatW,liTmpPathW,liModsSubW
- stdcall LiDirHasFiles,liTmpPathW
+ stdcall LiIsDir,liTmpPathW
  test eax,eax
- jnz .copyFallbackMods
+ jz .modsChecked
+ stdcall LiCopyTree,liTmpPathW,pkStage,0,0,0
+ jmp .modsChecked
+.pclIsolatedMerge:
+ ; Isolated version was primary: if pkStage\mods or pkStage\config is still empty,
+ ; copy shared .minecraft\mods or .minecraft\config so nothing is left behind.
  cmp word [liCacheRootW],0
  je .modsChecked
+ stdcall LiSubDirHasFiles,pkStage,liModsSubW
+ test eax,eax
+ jnz .chkPclConfig
  invoke lstrcpyW,liTmpPathW,liCacheRootW
  invoke lstrcatW,liTmpPathW,liModsSubW
  stdcall LiDirHasFiles,liTmpPathW
  test eax,eax
- jz .modsChecked
-.copyFallbackMods:
+ jz .chkPclConfig
  invoke lstrcpyW,liTmpPath2W,pkStage
  invoke lstrcatW,liTmpPath2W,liModsSubW
- stdcall LiCopyTree,liTmpPathW,liTmpPath2W,0,0
+ stdcall LiCopyTree,liTmpPathW,liTmpPath2W,0,1,1
+.chkPclConfig:
+ stdcall LiSubDirHasFiles,pkStage,liConfigSubW
+ test eax,eax
+ jnz .modsChecked
+ invoke lstrcpyW,liTmpPathW,liCacheRootW
+ invoke lstrcatW,liTmpPathW,liConfigSubW
+ stdcall LiDirHasFiles,liTmpPathW
+ test eax,eax
+ jz .modsChecked
+ invoke lstrcpyW,liTmpPath2W,pkStage
+ invoke lstrcatW,liTmpPath2W,liConfigSubW
+ stdcall LiCopyTree,liTmpPathW,liTmpPath2W,0,1,1
 .modsChecked:
  stdcall LiCountMods,pkStage
  mov [liImportedMods],eax
@@ -2744,7 +3034,7 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  if defined OFFSET_I18N
  stdcall LangTrA,eax
  end if
- cinvoke wsprintfA,liStatusBufA,eax,[liImportedMods]
+ cinvoke wsprintfA,liStatusBufA,eax,[liImportedMods],[liDataFiles]
  stdcall SetStatusA,liStatusBufA
  jmp .restore
 .cancel:
