@@ -1008,6 +1008,29 @@ proc PackScanLocal uses ebx esi edi
  jnz .next
 .close:
  invoke FindClose,[find]
+ ; Auto-select the most recently imported pack (matching pkDestination) or index 0.
+ cmp [packLocalCount],0
+ je .done
+ xor ebx,ebx
+ cmp word [pkDestination],0
+ je .selRow
+ xor esi,esi
+.findDest:
+ cmp esi,[packLocalCount]
+ jae .selRow
+ mov eax,esi
+ imul eax,2048
+ add eax,packLocalDirs
+ invoke lstrcmpiW,eax,pkDestination
+ test eax,eax
+ jnz .nextDest
+ mov ebx,esi
+ jmp .selRow
+.nextDest:
+ inc esi
+ jmp .findDest
+.selRow:
+ invoke SendMessageW,[hPackLocal],LB_SETCURSEL,ebx,0
 .done:
  ret
 endp
@@ -1061,12 +1084,14 @@ endp
 proc PackActivateSelected uses ebx esi
  cmp [busy],0
  jne .done
- stdcall PullSettings
- test eax,eax
- jz .done
+ cmp [packLocalCount],0
+ je .fail
  invoke SendMessageW,[hPackLocal],LB_GETCURSEL,0,0
  cmp eax,[packLocalCount]
- jae .done
+ jb .haveSel
+ xor eax,eax
+ invoke SendMessageW,[hPackLocal],LB_SETCURSEL,0,0
+.haveSel:
  mov ebx,eax
  shl eax,11
  add eax,packLocalDirs
@@ -1076,16 +1101,16 @@ proc PackActivateSelected uses ebx esi
  add eax,packLocalVersions
  stdcall PackUiVersionDir,esi,eax
  test eax,eax
- jz .done
+ jz .fail
  invoke lstrcatW,packUiWide,packBackslash
  invoke lstrcatW,packUiWide,packUiWide2
  invoke lstrcatW,packUiWide,eJsonExt
  stdcall PackUiRegularFile,packUiWide
  test eax,eax
- jz .done
+ jz .fail
  stdcall EStandaloneProfile,packUiWide
  test eax,eax
- jz .done
+ jz .fail
  invoke lstrlenW,packUiWide
  mov word [packUiWide+eax*2-10],'.'
  mov word [packUiWide+eax*2-8],'j'
@@ -1094,7 +1119,7 @@ proc PackActivateSelected uses ebx esi
  mov word [packUiWide+eax*2-2],0
  stdcall PackUiRegularFile,packUiWide
  test eax,eax
- jz .done
+ jz .fail
  invoke lstrcpyW,gameDir,esi
  invoke SetWindowTextW,[hGameDir],gameDir
  mov eax,ebx
@@ -1107,6 +1132,10 @@ proc PackActivateSelected uses ebx esi
  test eax,eax
  jz .done
  stdcall GoPage,0
+ ret
+.fail:
+ invoke lstrcpyW,statusText,sPackActivateFailed
+ invoke InvalidateRect,[hWnd],0,0
 .done:
  ret
 endp

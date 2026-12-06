@@ -52,6 +52,8 @@ start:
     je .fullExportCheck
     cmp eax,'K'-'0'
     je .launcherImportCheck
+    cmp eax,'L'-'0'
+    je .deleteLaunchCompatCheck
     cmp eax,7
     jae .rememberMod
     cmp eax,5
@@ -758,6 +760,79 @@ start:
 .liOutSubW du '\..\imported-inst',0
 .liTargetNameW du 'TFG-Imported',0
 .liBundleNameW du 'Bundle-Imported',0
+.deleteLaunchCompatCheck:
+    ; Mode L: VersionDeletePermanent + '+' version IDs + legacy minecraftArguments + name-only libs + clean libraryDirectory
+    ; 1. Safety rejections for VersionDeletePermanent
+    stdcall VersionDeletePermanent,peRootW,.delBadDot
+    test eax,eax
+    jnz .lFail231
+    stdcall VersionDeletePermanent,peRootW,.delBadTrav
+    test eax,eax
+    jnz .lFail232
+    ; 2. Permanently delete 'to-delete' while keeping 'keep-me'
+    stdcall VersionDeletePermanent,peRootW,.delTargetW
+    test eax,eax
+    jz .lFail233
+    ; 3. '+' allowed across all 4 version ID validators
+    invoke lstrcpyA,selectedVersion,.plusIdA
+    stdcall EValidateVersion
+    test eax,eax
+    jz .lFail234
+    stdcall PSafeId,.plusIdA
+    test eax,eax
+    jz .lFail235
+    stdcall VsSafeId,.plusIdA
+    test eax,eax
+    jz .lFail236
+    stdcall VersionsSafeId,.plusIdA
+    test eax,eax
+    jz .lFail237
+    ; 4. Legacy 1.12.2 profile (minecraftArguments + name-only Maven lib + extra placeholders)
+    invoke lstrcpyW,gameDir,peRootW
+    invoke lstrcpyW,javaPath,peRootW
+    invoke lstrcatW,javaPath,.yggFakeJavaW
+    invoke lstrcpyA,playerName,.legPlayerA
+    invoke lstrcpyA,selectedVersion,.legVerA
+    mov [memoryMb],1024
+    mov [onlineMode],0
+    stdcall EValidateVersion
+    test eax,eax
+    jz .lFail238
+    stdcall EBuildPaths
+    stdcall EStandaloneProfile,eMetaPath
+    test eax,eax
+    jz .lFail239
+    stdcall ELoadMetadata
+    test eax,eax
+    jz .lFail240
+    stdcall EPrepareLaunch
+    test eax,eax
+    jz .lFail241
+    ; Verify eLibUtf has NO trailing backslash ("libraries")
+    invoke lstrcmpA,eLibUtf,.expLibDirA
+    test eax,eax
+    jnz .lFail242
+    stdcall ECleanup
+    jmp .success
+.lFail231: invoke ExitProcess,231
+.lFail232: invoke ExitProcess,232
+.lFail233: invoke ExitProcess,233
+.lFail234: invoke ExitProcess,234
+.lFail235: invoke ExitProcess,235
+.lFail236: invoke ExitProcess,236
+.lFail237: invoke ExitProcess,237
+.lFail238: invoke ExitProcess,238
+.lFail239: invoke ExitProcess,239
+.lFail240: invoke ExitProcess,240
+.lFail241: invoke ExitProcess,241
+.lFail242: invoke ExitProcess,242
+.delBadDot du '.hidden',0
+.delBadTrav du '..\escape',0
+.delTargetW du 'to-delete',0
+.plusIdA db 'fabric-loader-0.15.11+build.1-1.20.1',0
+.legPlayerA db 'LegacyPlayer',0
+.legVerA db '1.12.2-forge-14.23.5.2860',0
+.expLibDirA db 'libraries',0
 .rememberMod:
     sub eax,7
     mov [modProvider],eax
@@ -1587,6 +1662,15 @@ def run_tests(work):
     (pcl_vdir / f"{pcl_ver_name}.jar").write_bytes(b"PK\x03\x04pcl-client")
     (pcl_root / ".minecraft/libraries/com/example/lib1/1.0").mkdir(parents=True)
     (pcl_root / ".minecraft/libraries/com/example/lib1/1.0/lib1-1.0.jar").write_bytes(lib1)
+    # Seed Forge FML runtime jars + natives (outside libraries[]) to verify LiWalkExtraRuntimeLibs + LiCopyVersionNatives!
+    (pcl_root / ".minecraft/libraries/net/minecraft/client/1.20.1-20230612.114412").mkdir(parents=True)
+    (pcl_root / ".minecraft/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar").write_bytes(b"PK\x03\x04srg")
+    (pcl_root / ".minecraft/libraries/net/minecraftforge/forge/1.20.1-47.4.13").mkdir(parents=True)
+    (pcl_root / ".minecraft/libraries/net/minecraftforge/forge/1.20.1-47.4.13/forge-1.20.1-47.4.13-client.jar").write_bytes(b"PK\x03\x04fgcli")
+    (pcl_root / ".minecraft/libraries/net/minecraftforge/fmlcore/1.20.1-47.4.13").mkdir(parents=True)
+    (pcl_root / ".minecraft/libraries/net/minecraftforge/fmlcore/1.20.1-47.4.13/fmlcore-1.20.1-47.4.13.jar").write_bytes(b"PK\x03\x04fmlc")
+    (pcl_vdir / f"{pcl_ver_name}-natives").mkdir()
+    (pcl_vdir / f"{pcl_ver_name}-natives/lwjgl.dll").write_bytes(b"MZ-native")
     (pcl_root / ".minecraft/assets/indexes").mkdir(parents=True)
     (pcl_root / ".minecraft/assets/indexes/1.20.json").write_text(json.dumps({
         "objects": {"a.ogg": {"hash": h1, "size": 9}}
@@ -1601,7 +1685,15 @@ def run_tests(work):
         ],
         "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
         "assetIndex": {"id": "1.20"},
-        "arguments": {"jvm": ["-cp", "${classpath}"], "game": ["--version", "${version_name}"]},
+        "arguments": {
+            "jvm": ["-cp", "${classpath}"],
+            "game": [
+                "--version", "${version_name}",
+                "--fml.mcVersion", "1.20.1",
+                "--fml.mcpVersion", "20230612.114412",
+                "--fml.forgeVersion", "47.4.13",
+            ],
+        },
         "libraries": [
             {"name": "net.minecraftforge:forge:1.20.1-47.4.13",
              "downloads": {"artifact": {"path": "com/example/lib1/1.0/lib1-1.0.jar", "sha1": hashlib.sha1(lib1).hexdigest()}}},
@@ -1630,6 +1722,10 @@ def run_tests(work):
     assert tfg_json["id"] == safe_vid
     assert (tfg_out / "versions" / safe_vid / f"{safe_vid}.jar").read_bytes() == b"PK\x03\x04pcl-client"
     assert (tfg_out / "libraries/com/example/lib1/1.0/lib1-1.0.jar").read_bytes() == lib1
+    assert (tfg_out / "libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar").read_bytes() == b"PK\x03\x04srg"
+    assert (tfg_out / "libraries/net/minecraftforge/forge/1.20.1-47.4.13/forge-1.20.1-47.4.13-client.jar").read_bytes() == b"PK\x03\x04fgcli"
+    assert (tfg_out / "libraries/net/minecraftforge/fmlcore/1.20.1-47.4.13/fmlcore-1.20.1-47.4.13.jar").read_bytes() == b"PK\x03\x04fmlc"
+    assert (tfg_out / "versions" / safe_vid / "offset-natives/lwjgl.dll").read_bytes() == b"MZ-native"
     assert (tfg_out / "assets/objects" / h1[:2] / h1).read_bytes() == b"asset-one"
     assert (tfg_out / "mods/tfg.jar").read_bytes() == b"PK\x03\x04tfg"
     assert (tfg_out / "config/tfg.cfg").read_bytes() == b"tfg=1"
@@ -1644,6 +1740,43 @@ def run_tests(work):
     assert (bun_out / "mods/cool-mod.jar").read_bytes() == b"PK\x03\x04cool-mod"
     assert (bun_out / "libraries/com/example/lib2/2.0/lib2-2.0.jar").read_bytes() == lib2
     assert (bun_out / "assets/objects" / h2[:2] / h2).read_bytes() == b"asset-two"
+
+    # 21. Mode L: Permanent version deletion + '+' version IDs + legacy minecraftArguments + name-only Maven library + clean libraryDirectory
+    compat_root = work / "compat-root"
+    (compat_root / "versions/to-delete/game/saves").mkdir(parents=True)
+    (compat_root / "versions/to-delete/to-delete.json").write_text('{"id":"to-delete"}')
+    (compat_root / "versions/to-delete/game/saves/w.dat").write_bytes(b"bye")
+    (compat_root / "versions/keep-me").mkdir(parents=True)
+    (compat_root / "versions/keep-me/keep-me.json").write_text('{"id":"keep-me"}')
+    (compat_root / "javaw.exe").write_bytes(b"MZ")
+    leg_id = "1.12.2-forge-14.23.5.2860"
+    (compat_root / "versions" / leg_id).mkdir(parents=True)
+    (compat_root / "versions" / leg_id / f"{leg_id}.jar").write_bytes(b"PK\x03\x04mc1122")
+    (compat_root / "libraries/org/ow2/asm/asm-all/5.2").mkdir(parents=True)
+    (compat_root / "libraries/org/ow2/asm/asm-all/5.2/asm-all-5.2.jar").write_bytes(b"PK\x03\x04asm52")
+    (compat_root / "versions" / leg_id / f"{leg_id}.json").write_text(json.dumps({
+        "id": leg_id,
+        "mainClass": "net.minecraft.launchwrapper.Launch",
+        "assetIndex": {"id": "1.12"},
+        "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${game_assets} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_session} --userType ${user_type} --tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker",
+        "libraries": [
+            {"name": "org.ow2.asm:asm-all:5.2"},
+        ],
+    }))
+    res_l = subprocess.run([exe], cwd=work, timeout=60, env=dict(
+        os.environ,
+        PACK_TEST_MODE="L",
+        PACK_TEST_ROOT=str(compat_root),
+    ))
+    assert res_l.returncode == 0, ("L", res_l.returncode)
+    checks += 1
+    assert not (compat_root / "versions/to-delete").exists()
+    assert not (compat_root / ".offset-version-trash").exists()
+    assert (compat_root / "versions/keep-me/keep-me.json").is_file()
+    assert (compat_root / "assets").is_dir()
+    arg_text = (compat_root / "versions" / leg_id / "offset-jvm.args").read_text(encoding="utf-8")
+    assert "asm-all-5.2.jar" in arg_text, arg_text
+    assert "-Djava.library.path=" in arg_text, arg_text
 
     print(f"{checks} native worker calls passed, archive contents and checksums verified.")
 

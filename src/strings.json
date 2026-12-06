@@ -1596,29 +1596,39 @@
       "ja": "システム"
     },
     "sVTrash": {
-      "zh": "移除版本",
-      "en": "Remove version",
-      "ja": "バージョンを削除"
+      "zh": "删除版本",
+      "en": "Delete version",
+      "ja": "バージョン削除"
     },
     "sVTrashConfirm": {
-      "zh": "移除版本「%s」？\n\n版本目录和其中的独立存档会一起移入游戏目录下的 .offset-version-trash。共享存档会保留在原处。",
-      "en": "Remove version “%s”?\n\nIts folder, including any isolated saves, will move to .offset-version-trash in the game directory. Shared saves stay in place.",
-      "ja": "「%s」を削除しますか？\n\n個別のセーブを含むバージョンフォルダーを、ゲームディレクトリの .offset-version-trash に移動します。共有セーブは元の場所に残ります。"
+      "zh": "删除版本「%s」？\n\n选择「是」：彻底删除该版本目录（含独立模组与存档，不可恢复）。\n选择「否」：移至游戏目录下的 .offset-version-trash（可手动恢复）。\n选择「取消」：不执行任何操作。",
+      "en": "Delete version “%s”?\n\nYes: Permanently delete this version folder (including isolated mods & saves).\nNo: Move to .offset-version-trash in the game directory so it can be restored.\nCancel: Keep this version.",
+      "ja": "バージョン「%s」を削除しますか？\n\n「はい」：バージョンフォルダーを完全削除します（個別Mod・セーブ含む、復元不可）。\n「いいえ」：.offset-version-trash に移動します（復元可能）。\n「キャンセル」：何もしません。"
+    },
+    "sVDeleted": {
+      "zh": "版本已彻底删除。",
+      "en": "Version permanently deleted.",
+      "ja": "バージョンを完全に削除しました。"
     },
     "sVTrashed": {
-      "zh": "版本已移除，可从游戏目录的 .offset-version-trash 恢复。",
-      "en": "Version removed. Restore its folder from .offset-version-trash in the game directory.",
-      "ja": "バージョンを削除しました。ゲームディレクトリの .offset-version-trash から復元できます。"
+      "zh": "版本已移至游戏目录的 .offset-version-trash，可随时恢复。",
+      "en": "Version moved to .offset-version-trash in the game directory and can be restored.",
+      "ja": "バージョンを .offset-version-trash に移動しました（復元可能）。"
     },
     "sVTrashFailed": {
-      "zh": "无法移除版本，请检查目录是否存在、被占用或不可写。",
-      "en": "Could not move the version. Check that its folder exists, is writable and is not in use.",
-      "ja": "移動できませんでした。バージョンフォルダーの有無、使用状況と書き込み権限を確認してください。"
+      "zh": "无法删除版本，请检查目录是否存在、被占用或不可写。",
+      "en": "Could not delete the version. Check that its folder exists, is writable and is not in use.",
+      "ja": "バージョンを削除できませんでした。フォルダーの有無、使用状況と書き込み権限を確認してください。"
     },
     "sVTrashSaveFailed": {
-      "zh": "版本已移除，但当前版本选择未能保存。",
-      "en": "Version removed, but the current selection could not be saved.",
+      "zh": "版本已删除，但当前版本选择未能保存。",
+      "en": "Version deleted, but the current selection could not be saved.",
       "ja": "バージョンを削除しましたが、現在の選択を保存できませんでした。"
+    },
+    "sPackActivateFailed": {
+      "zh": "无法切换到该整合包，请先在列表中选择整合包或检查版本文件是否完整。",
+      "en": "Could not activate this modpack. Select an installed modpack or verify its version files.",
+      "ja": "この Modpack を切り替えられませんでした。一覧から選択するかファイルを確認してください。"
     },
     "sModSortRel": {
       "zh": "相关度",

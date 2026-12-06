@@ -371,7 +371,8 @@ proc PaintVersionPage uses ebx,dc
 .overview:
  ; Info Card (498, 232, 590, 148)
  stdcall Card,498,232,590,148,14
- stdcall Text,[dc],vmTitleW,518,242,550,28,[fTitle],C_INK
+ stdcall Text,[dc],vmTitleW,518,242,418,28,[fTitle],C_INK
+ stdcall Button,[dc],sVTrash,948,239,124,32,0
  stdcall Text,[dc],sVmBase,518,278,86,22,[fSmall],C_MUTED
  stdcall Text,[dc],vmBaseW,606,278,150,22,[fBodyStrong],C_INK
  stdcall Text,[dc],sVmLoader,766,278,70,22,[fSmall],C_MUTED
@@ -439,6 +440,7 @@ proc PaintVersionPage uses ebx,dc
  stdcall Button,[dc],sVmIsolated,764,432,140,38,eax
  stdcall TextDraw,sVmIsolationNote,518,484,548,60,[fSmall],T_MUTED,DT_LEFT+DT_WORDBREAK,0
  stdcall Button,[dc],sVmSave,498,616,200,42,1
+ stdcall Button,[dc],sVTrash,714,616,180,42,0
  ret
 endp
 
@@ -500,6 +502,19 @@ proc ClickVersionPage uses ebx,x,y
  je .settings
  jmp .done
 .overviewBody:
+ ; Top-right Delete Version button inside Overview Info Card (968..1072, 239..271)
+ cmp [y],239
+ jb .done
+ cmp [y],271
+ ja .ovActions
+ cmp [busy],0
+ jne .done
+ cmp [x],948
+ jb .done
+ cmp [x],1072
+ ja .done
+ jmp .deleteVersion
+.ovActions:
  ; Overview clicks: Actions card (y=406..492) & Quick Folders (y=556..644).
  ; Quick sub-tab navigation and folder shortcuts remain available while loading.
  cmp [y],406
@@ -662,7 +677,18 @@ proc ClickVersionPage uses ebx,x,y
  cmp [x],498
  jb .done
  cmp [x],698
+ jbe .doSave
+ cmp [x],714
+ jb .done
+ cmp [x],894
  ja .done
+.deleteVersion:
+ invoke MultiByteToWideChar,65001,0,vmIdA,-1,vmTextW,128
+ test eax,eax
+ jz .done
+ stdcall VersionRequestRemoval,vmRootW,vmTextW
+ ret
+.doSave:
  stdcall VersionPageSave
  ret
 .redraw:

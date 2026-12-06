@@ -71,6 +71,9 @@ liKeyId          db 'id',0
 liKeyVersion     db 'version',0
 liKeyInherits    db 'inheritsFrom',0
 liKeyOffsetBase  db 'offsetBase',0
+liKeyJar         db 'jar',0
+liKeyRuntime     db 'offsetRuntime',0
+liKeyMcArgs      db 'minecraftArguments',0
 liKeyArguments   db 'arguments',0
 liKeyJvm         db 'jvm',0
 liKeyGame        db 'game',0
@@ -92,6 +95,31 @@ liPatchForge     db 'forge',0
 liPatchNeo       db 'neoforge',0
 liPatchQuilt     db 'quilt',0
 liCfgInstDir     db 'InstanceDir=',0
+liFlagMcA        db '--fml.mcVersion',0
+liFlagMcpA       db '--fml.mcpVersion',0
+liFlagForgeA     db '--fml.forgeVersion',0
+liFlagNeoA       db '--fml.neoForgeVersion',0
+liFlagNeoFormA   db '--fml.neoFormVersion',0
+liFmtMcSrgA      db 'net/minecraft/client/%s-%s/client-%s-%s-srg.jar',0
+liFmtMcExtraA    db 'net/minecraft/client/%s-%s/client-%s-%s-extra.jar',0
+liFmtMcSlimA     db 'net/minecraft/client/%s-%s/client-%s-%s-slim.jar',0
+liFmtFgClientA   db 'net/minecraftforge/forge/%s-%s/forge-%s-%s-client.jar',0
+liFmtFgUnivA     db 'net/minecraftforge/forge/%s-%s/forge-%s-%s-universal.jar',0
+liFmtFgCoreA     db 'net/minecraftforge/fmlcore/%s-%s/fmlcore-%s-%s.jar',0
+liFmtFgJavaA     db 'net/minecraftforge/javafmllanguage/%s-%s/javafmllanguage-%s-%s.jar',0
+liFmtFgLowA      db 'net/minecraftforge/lowcodelanguage/%s-%s/lowcodelanguage-%s-%s.jar',0
+liFmtFgMcLangA   db 'net/minecraftforge/mclanguage/%s-%s/mclanguage-%s-%s.jar',0
+liFmtNeoClientA  db 'net/neoforged/neoforge/%s/neoforge-%s-client.jar',0
+liFmtNeoUnivA    db 'net/neoforged/neoforge/%s/neoforge-%s-universal.jar',0
+liFmtNeoPatchA   db 'net/neoforged/minecraft-client-patched/%s/minecraft-client-patched-%s.jar',0
+liFmtNeoLgCliA   db 'net/neoforged/forge/%s-%s/forge-%s-%s-client.jar',0
+liFmtNeoLgUnivA  db 'net/neoforged/forge/%s-%s/forge-%s-%s-universal.jar',0
+liFmtNeoLgCoreA  db 'net/neoforged/fmlcore/%s-%s/fmlcore-%s-%s.jar',0
+liFmtNeoLgJavaA  db 'net/neoforged/javafmllanguage/%s-%s/javafmllanguage-%s-%s.jar',0
+liFmtNeoLgLowA   db 'net/neoforged/lowcodelanguage/%s-%s/lowcodelanguage-%s-%s.jar',0
+liFmtNeoLgMcA    db 'net/neoforged/mclanguage/%s-%s/mclanguage-%s-%s.jar',0
+liNatDashSuffixW du '-natives',0
+liHasNatives     dd 0
 liFallbackIdA    db 'imported-mc',0
 liImportedPreA   db 'mc-',0
 
@@ -461,8 +489,10 @@ proc LiInspectPrismInstance uses ebx esi edi,instDirW,cacheRootW
  lea eax,[edi+LI_NAME_A]
  invoke lstrcpyA,eax,liTmpA
  lea eax,[edi+LI_BASE_A]
+ mov byte [baseA+63],0
  invoke lstrcpyA,eax,addr baseA
  lea eax,[edi+LI_LOADER_A]
+ mov byte [loaderA+63],0
  invoke lstrcpyA,eax,addr loaderA
  mov byte [edi+LI_INHERITS_A],0
  lea eax,[edi+LI_SRC_DIR_W]
@@ -563,8 +593,8 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
   cnt dd ?
   idx dd ?
   item dd ?
-  baseA rb 64
-  loaderA rb 64
+  baseA rb 128
+  loaderA rb 128
   inheritsA rb 128
   loaderKind dd ?
   isolated dd ?
@@ -681,8 +711,21 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
 .checkClientVer:
  stdcall JsonGet,[ctx],[root],liKeyClientVer
  test eax,eax
- jz .checkLibs
+ jz .checkJarKey
  stdcall JsonString,[ctx],eax,addr baseA,64
+ test eax,eax
+ jnz .checkLibs
+.checkJarKey:
+ stdcall JsonGet,[ctx],[root],liKeyJar
+ test eax,eax
+ jz .checkFmlMc
+ stdcall JsonString,[ctx],eax,addr baseA,64
+ test eax,eax
+ jnz .checkLibs
+.checkFmlMc:
+ if defined OFFSET_LOADER_CHANGE
+ stdcall LcGameFlag,[ctx],liFlagMcA,addr baseA
+ end if
 .checkLibs:
  cmp [loaderKind],0
  jne .stripPrefix
@@ -813,8 +856,10 @@ proc LiInspectPclVersion uses ebx esi edi,verDirW,leafW,mcRootW
  lea eax,[edi+LI_NAME_A]
  invoke lstrcpyA,eax,liTmpA
  lea eax,[edi+LI_BASE_A]
+ mov byte [baseA+63],0
  invoke lstrcpyA,eax,addr baseA
  lea eax,[edi+LI_LOADER_A]
+ mov byte [loaderA+63],0
  invoke lstrcpyA,eax,addr loaderA
  lea eax,[edi+LI_INHERITS_A]
  invoke lstrcpyA,eax,addr inheritsA
@@ -1355,6 +1400,155 @@ proc LiCopyRelArtifact uses esi edi,relA,subDirW,srcRootW,dstRootW
  ret
 endp
 
+; Invoke callback(relPathA, arg1, arg2) for every Forge/NeoForge/OFFSET runtime JAR
+; stored outside version.json's libraries[] array (offsetRuntime + --fml.* processor outputs).
+proc LiWalkExtraRuntimeLibs uses ebx esi edi,ctx,root,cbProc,arg1,arg2
+ locals
+  list dd ?
+  cnt dd ?
+  idx dd ?
+  mcA rb 128
+  mcpA rb 128
+  neoFormA rb 128
+  forgeA rb 128
+  neoA rb 128
+  relA rb 512
+ endl
+ ; 1. offsetRuntime[] array (created by OFFSET LoaderChange)
+ stdcall JsonGet,[ctx],[root],liKeyRuntime
+ test eax,eax
+ jz .fmlFlags
+ mov [list],eax
+ stdcall JsonCount,[ctx],eax
+ mov [cnt],eax
+ mov [idx],0
+.rtLoop:
+ mov eax,[idx]
+ cmp eax,[cnt]
+ jae .fmlFlags
+ stdcall JsonAt,[ctx],[list],[idx]
+ stdcall JsonGet,[ctx],eax,liKeyPath
+ stdcall JsonString,[ctx],eax,addr relA,512
+ test eax,eax
+ jz .rtNext
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+.rtNext:
+ inc [idx]
+ jmp .rtLoop
+.fmlFlags:
+ if defined OFFSET_LOADER_CHANGE
+ mov byte [mcA],0
+ mov byte [mcpA],0
+ mov byte [neoFormA],0
+ mov byte [forgeA],0
+ mov byte [neoA],0
+ stdcall LcGameFlag,[ctx],liFlagMcA,addr mcA
+ stdcall LcGameFlag,[ctx],liFlagMcpA,addr mcpA
+ stdcall LcGameFlag,[ctx],liFlagNeoFormA,addr neoFormA
+ stdcall LcGameFlag,[ctx],liFlagForgeA,addr forgeA
+ stdcall LcGameFlag,[ctx],liFlagNeoA,addr neoA
+ ; 2. Minecraft client-{srg,extra,slim} from mcVersion + mcpVersion
+ cmp byte [mcA],0
+ je .chkNeoVer
+ cmp byte [mcpA],0
+ je .chkNeoForm
+ cinvoke wsprintfA,addr relA,liFmtMcSrgA,addr mcA,addr mcpA,addr mcA,addr mcpA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtMcExtraA,addr mcA,addr mcpA,addr mcA,addr mcpA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtMcSlimA,addr mcA,addr mcpA,addr mcA,addr mcpA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+.chkNeoForm:
+ cmp byte [neoFormA],0
+ je .chkForgeVer
+ cinvoke wsprintfA,addr relA,liFmtMcSrgA,addr mcA,addr neoFormA,addr mcA,addr neoFormA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtMcExtraA,addr mcA,addr neoFormA,addr mcA,addr neoFormA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtMcSlimA,addr mcA,addr neoFormA,addr mcA,addr neoFormA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+.chkForgeVer:
+ cmp byte [forgeA],0
+ je .chkNeoVer
+ ; 3. Forge FML runtime jars (forge-client, forge-universal, fmlcore, javafmllanguage, lowcodelanguage, mclanguage)
+ cinvoke wsprintfA,addr relA,liFmtFgClientA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtFgUnivA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtFgCoreA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtFgJavaA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtFgLowA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtFgMcLangA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ ; Also cover legacy NeoForge 1.20.1 (47.1.x under net/neoforged)
+ cinvoke wsprintfA,addr relA,liFmtNeoLgCliA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoLgUnivA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoLgCoreA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoLgJavaA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoLgLowA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoLgMcA,addr mcA,addr forgeA,addr mcA,addr forgeA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+.chkNeoVer:
+ cmp byte [neoA],0
+ je .done
+ ; 4. Modern NeoForge runtime jars (neoforge-client, neoforge-universal, minecraft-client-patched)
+ cinvoke wsprintfA,addr relA,liFmtNeoClientA,addr neoA,addr neoA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoUnivA,addr neoA,addr neoA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ cinvoke wsprintfA,addr relA,liFmtNeoPatchA,addr neoA,addr neoA
+ stdcall [cbProc],addr relA,[arg1],[arg2]
+ end if
+.done:
+ ret
+endp
+
+; Callback adapter for LiCopyVersionLibrariesAndAssets -> LiCopyRelArtifact
+proc LiCopyExtraCb,relA,srcMcRootW,dstStageW
+ stdcall LiCopyRelArtifact,[relA],liLibrariesW,[srcMcRootW],[dstStageW]
+ ret
+endp
+
+; Copy existing native DLL folder (offset-natives or <leaf>-natives) into dstVerDir\offset-natives.
+; Returns 1 if a native dir was found and copied, 0 otherwise.
+proc LiCopyVersionNatives uses ebx esi edi,srcVerDirW,leafW,dstVerDirW
+ locals
+  srcNat rw 1024
+  dstNat rw 1024
+ endl
+ invoke lstrcpyW,addr dstNat,[dstVerDirW]
+ invoke lstrcatW,addr dstNat,eNativesSuffix
+ ; Try <srcVerDir>\offset-natives first
+ invoke lstrcpyW,addr srcNat,[srcVerDirW]
+ invoke lstrcatW,addr srcNat,eNativesSuffix
+ stdcall PackUiDirectory,addr srcNat
+ test eax,eax
+ jnz .doCopy
+ ; Try <srcVerDir>\<leaf>-natives (PCL / HMCL / Vanilla naming)
+ invoke lstrcpyW,addr srcNat,[srcVerDirW]
+ invoke lstrcatW,addr srcNat,liSlashW
+ invoke lstrcatW,addr srcNat,[leafW]
+ invoke lstrcatW,addr srcNat,liNatDashSuffixW
+ stdcall PackUiDirectory,addr srcNat
+ test eax,eax
+ jz .none
+.doCopy:
+ stdcall LiCopyTree,addr srcNat,addr dstNat,0,0
+ mov eax,1
+ ret
+.none:
+ xor eax,eax
+ ret
+endp
+
 ; Copy all libraries & assets referenced by jsonPathW from srcMcRootW to dstStageW.
 ; Tracks liMissingLibs and liMissingAssets so caller knows if network fallback is needed.
 proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstStageW
@@ -1388,6 +1582,7 @@ proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstSt
  mov [idxCtx],0
  mov [liMissingLibs],0
  mov [liMissingAssets],0
+ mov [liHasNatives],0
  mov [ok],0
  cmp [srcMcRootW],0
  je .noCache
@@ -1476,6 +1671,7 @@ proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstSt
  test eax,eax
  jz .nextLib
 .copyNat:
+ mov [liHasNatives],1
  stdcall JsonGet,[ctx],eax,liKeyPath
  stdcall JsonString,[ctx],eax,liTmpA,1024
  test eax,eax
@@ -1485,6 +1681,8 @@ proc LiCopyVersionLibrariesAndAssets uses ebx esi edi,jsonPathW,srcMcRootW,dstSt
  inc [idx]
  jmp .libLoop
 .assets:
+ ; 1b. Copy Forge/NeoForge/OFFSET FML runtime JARs stored outside libraries[]
+ stdcall LiWalkExtraRuntimeLibs,[ctx],[root],LiCopyExtraCb,[srcMcRootW],[dstStageW]
  ; 2. Copy referenced asset index + objects
  stdcall JsonGet,[ctx],[root],liKeyAssetIdx
  test eax,eax
@@ -1632,21 +1830,18 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
  stdcall JsonGet,[ctx],[root],liKeyInherits
  test eax,eax
  jnz .done
- ; Must have modern arguments (jvm & game) and mainClass
+ ; Must have modern arguments (jvm or game) OR legacy minecraftArguments, plus mainClass
  stdcall JsonGet,[ctx],[root],liKeyArguments
  test eax,eax
- jz .done
- mov ebx,eax
- stdcall JsonGet,[ctx],ebx,liKeyJvm
+ jnz .chkMain
+ stdcall JsonGet,[ctx],[root],liKeyMcArgs
  test eax,eax
  jz .done
- stdcall JsonGet,[ctx],ebx,liKeyGame
- test eax,eax
- jz .done
+.chkMain:
  stdcall JsonGet,[ctx],[root],liKeyMain
  test eax,eax
  jz .done
- ; Every allowed library with no classifiers must have downloads.artifact.path
+ ; Every allowed library must have downloads.artifact.path, classifiers, or a valid Maven name
  stdcall JsonGet,[ctx],[root],liKeyLibraries
  test eax,eax
  jz .done
@@ -1665,7 +1860,7 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
  jz .nextLib
  stdcall JsonGet,[ctx],[lib],liKeyDownloads
  test eax,eax
- jz .done
+ jz .chkNameOnly
  mov ebx,eax
  stdcall JsonGet,[ctx],ebx,liKeyArtifact
  test eax,eax
@@ -1673,10 +1868,14 @@ proc LiCheckDirectStandalone uses ebx esi edi,verDirW,leafW
  ; Natives-only entry with classifiers is also valid
  stdcall JsonGet,[ctx],ebx,liKeyClassifiers
  test eax,eax
- jz .done
+ jz .chkNameOnly
  jmp .nextLib
 .hasArt:
  stdcall JsonGet,[ctx],eax,liKeyPath
+ test eax,eax
+ jnz .nextLib
+.chkNameOnly:
+ stdcall JsonGet,[ctx],[lib],liKeyName
  test eax,eax
  jz .done
 .nextLib:
@@ -2049,7 +2248,19 @@ proc LiImportIndex uses ebx esi edi,index,targetFolderW
  stdcall LiCopyVersionLibrariesAndAssets,addr srcJson,liCacheRootW,pkStage
  test eax,eax
  jz .fail
- ; If any library or asset was missing locally, fetch only missing ones via Engine
+ ; Copy extracted natives if present in source version folder; if classifiers exist and no
+ ; natives dir was copied, trigger EInstallLibraries so EExtractNative unpacks LWJGL DLLs.
+ mov esi,[rec]
+ lea eax,[esi+LI_SRC_DIR_W]
+ lea ebx,[esi+LI_VER_LEAF_W]
+ stdcall LiCopyVersionNatives,eax,ebx,addr dstVerDir
+ test eax,eax
+ jnz .chkMissing
+ cmp [liHasNatives],0
+ je .chkMissing
+ inc [liMissingLibs]
+.chkMissing:
+ ; If any library or asset was missing locally, fetch/extract only missing ones via Engine
  cmp [liMissingLibs],0
  jne .fetchMissing
  cmp [liMissingAssets],0

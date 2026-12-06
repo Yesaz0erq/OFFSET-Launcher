@@ -52,6 +52,8 @@ proc VersionsSafeId uses ebx esi edi,source
     je .character
     cmp al,'_'
     je .character
+    cmp al,'+'
+    je .character
     cmp al,'0'
     jb .bad
     cmp al,'9'

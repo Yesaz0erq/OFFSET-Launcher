@@ -13,6 +13,7 @@ pChildRoot dd 0
 pVersionKey db 'id',0
 pInheritKey db 'inheritsFrom',0
 pArgsKey db 'arguments',0
+pMcArgsKey db 'minecraftArguments',0
 pLibsKey db 'libraries',0
 pJvmKey db 'jvm',0
 pGameKey db 'game',0
@@ -38,6 +39,7 @@ pColon db ':',0
 pQuote db '"',0
 pClose db '}',0
 pArgsOpen db ',"arguments":{"jvm":[',0
+pDefJvmJson db '"-Djava.library.path=${natives_directory}","-cp","${classpath}"',0
 pGameOpen db '],"game":[',0
 pArgsClose db ']}',0
 pLibsOpen db ',"libraries":[',0
@@ -241,6 +243,8 @@ proc PSafeId uses esi,source
  cmp al,'-'
  je .advance
  cmp al,'_'
+ je .advance
+ cmp al,'+'
  je .advance
  cmp al,'.'
  jne .bad
@@ -821,38 +825,165 @@ proc PArgumentItems uses ebx esi edi,ctx,token,wrote
  ret
 endp
 
+; Emit whitespace-delimited legacy minecraftArguments tokens as JSON string items.
+proc PLegacyArgs uses ebx esi edi,ctx,token,wrote
+ local strBuf[8192]:BYTE,tokBuf[1024]:BYTE
+ cmp [token],0
+ je .okay
+ stdcall JsonString,[ctx],[token],addr strBuf,8192
+ test eax,eax
+ jz .okay
+ lea esi,[strBuf]
+.skip:
+ mov al,[esi]
+ test al,al
+ jz .okay
+ cmp al,' '
+ je .adv
+ cmp al,9
+ je .adv
+ cmp al,13
+ je .adv
+ cmp al,10
+ je .adv
+ jmp .start
+.adv:
+ inc esi
+ jmp .skip
+.start:
+ lea edi,[tokBuf]
+ xor ecx,ecx
+.cp:
+ lodsb
+ test al,al
+ je .endStr
+ cmp al,' '
+ je .endTok
+ cmp al,9
+ je .endTok
+ cmp al,13
+ je .endTok
+ cmp al,10
+ je .endTok
+ cmp ecx,1020
+ jae .bad
+ stosb
+ inc ecx
+ jmp .cp
+.endTok:
+ mov byte [edi],0
+ test ecx,ecx
+ jz .skip
+ mov ebx,[wrote]
+ cmp dword [ebx],0
+ je .emitMid
+ stdcall PAdd,pComma
+.emitMid:
+ stdcall PQuoted,addr tokBuf
+ test eax,eax
+ jz .bad
+ mov ebx,[wrote]
+ inc dword [ebx]
+ jmp .skip
+.endStr:
+ mov byte [edi],0
+ test ecx,ecx
+ jz .okay
+ mov ebx,[wrote]
+ cmp dword [ebx],0
+ je .emitLast
+ stdcall PAdd,pComma
+.emitLast:
+ stdcall PQuoted,addr tokBuf
+ test eax,eax
+ jz .bad
+ mov ebx,[wrote]
+ inc dword [ebx]
+.okay:
+ mov eax,1
+ ret
+.bad:
+ mov [pFailed],1
+ xor eax,eax
+ ret
+endp
+
 proc PArguments uses ebx esi edi
  locals
   parent dd ?
   child dd ?
   wrote dd ?
+  legacyTok dd ?
  endl
  stdcall JsonGet,[pParent],[pParentRoot],pArgsKey
  mov [parent],eax
- test eax,eax
- jz .bad
  stdcall JsonGet,[pChild],[pChildRoot],pArgsKey
  mov [child],eax
+ test [parent],-1
+ jz .legacy
  stdcall PAdd,pArgsOpen
  mov [wrote],0
  stdcall JsonGet,[pParent],[parent],pJvmKey
  stdcall PArgumentItems,[pParent],eax,addr wrote
  test eax,eax
  jz .bad
+ cmp [child],0
+ je .modernGame
  stdcall JsonGet,[pChild],[child],pJvmKey
  stdcall PArgumentItems,[pChild],eax,addr wrote
  test eax,eax
  jz .bad
+.modernGame:
  stdcall PAdd,pGameOpen
  mov [wrote],0
  stdcall JsonGet,[pParent],[parent],pGameKey
  stdcall PArgumentItems,[pParent],eax,addr wrote
  test eax,eax
  jz .bad
+ cmp [child],0
+ je .childLegacyGame
  stdcall JsonGet,[pChild],[child],pGameKey
  stdcall PArgumentItems,[pChild],eax,addr wrote
  test eax,eax
  jz .bad
+ jmp .closeArgs
+.childLegacyGame:
+ stdcall JsonGet,[pChild],[pChildRoot],pMcArgsKey
+ test eax,eax
+ jz .closeArgs
+ stdcall PLegacyArgs,[pChild],eax,addr wrote
+ test eax,eax
+ jz .bad
+ jmp .closeArgs
+.legacy:
+ ; Legacy MC 1.7-1.12.2 parent uses minecraftArguments instead of arguments.
+ stdcall JsonGet,[pChild],[pChildRoot],pMcArgsKey
+ mov [legacyTok],eax
+ mov ebx,[pChild]
+ test eax,eax
+ jnz .emitLegacy
+ stdcall JsonGet,[pParent],[pParentRoot],pMcArgsKey
+ mov [legacyTok],eax
+ mov ebx,[pParent]
+ test eax,eax
+ jz .bad
+.emitLegacy:
+ stdcall PAdd,pArgsOpen
+ stdcall PAdd,pDefJvmJson
+ cmp [child],0
+ je .legacyGame
+ mov [wrote],1
+ stdcall JsonGet,[pChild],[child],pJvmKey
+ stdcall PArgumentItems,[pChild],eax,addr wrote
+ test eax,eax
+ jz .bad
+.legacyGame:
+ stdcall PAdd,pGameOpen
+ mov [wrote],0
+ stdcall PLegacyArgs,ebx,[legacyTok],addr wrote
+ test eax,eax
+ jz .bad
+.closeArgs:
  stdcall PAdd,pArgsClose
  mov eax,1
  ret
@@ -969,6 +1100,9 @@ proc PSpecial,key
  test eax,eax
  jz .yes
  invoke lstrcmpA,[key],pArgsKey
+ test eax,eax
+ jz .yes
+ invoke lstrcmpA,[key],pMcArgsKey
  test eax,eax
  jz .yes
  invoke lstrcmpA,[key],pLibsKey

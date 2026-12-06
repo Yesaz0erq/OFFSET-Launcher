@@ -1019,6 +1019,95 @@ proc PeBundleAddRel uses ebx esi edi,relA,subDirW,zipPreA
  ret
 endp
 
+; Callback adapter for LiWalkExtraRuntimeLibs -> PeBundleAddRel
+proc PeBundleExtraCb,relA,subDirW,zipPreA
+ stdcall PeBundleAddRel,[relA],[subDirW],[zipPreA]
+ ret
+endp
+
+; Recursively bundle <dirW> into ZIP under <zipPrefixA> (e.g. .minecraft/versions/<ver>/offset-natives/).
+proc PeBundleDirTree uses ebx esi edi,dirW,zipPrefixA,depth
+ locals
+  find WIN32_FIND_DATAW
+  pat rw 1024
+  child rw 1024
+  nameA rb 256
+  entryA rb 512
+  fh dd ?
+ endl
+ mov [fh],-1
+ cmp [depth],8
+ ja .ok
+ stdcall PackUiDirectory,[dirW]
+ test eax,eax
+ jz .ok
+ invoke lstrcpyW,addr pat,[dirW]
+ invoke lstrcatW,addr pat,liWildW
+ invoke FindFirstFileW,addr pat,addr find
+ cmp eax,-1
+ je .ok
+ mov [fh],eax
+.loop:
+ cmp [engineCancel],0
+ jne .fail
+ cmp [modCancel],0
+ jne .fail
+ cmp word [find.cFileName],'.'
+ jne .proc
+ cmp word [find.cFileName+2],0
+ je .next
+ cmp word [find.cFileName+2],'.'
+ jne .proc
+ cmp word [find.cFileName+4],0
+ je .next
+.proc:
+ test [find.dwFileAttributes],400h
+ jnz .next
+ invoke WideCharToMultiByte,65001,0,addr find.cFileName,-1,addr nameA,256,0,0
+ test eax,eax
+ jz .next
+ invoke lstrcpyW,addr child,[dirW]
+ invoke lstrcatW,addr child,peSlashW
+ invoke lstrcatW,addr child,addr find.cFileName
+ invoke lstrcpyA,addr entryA,[zipPrefixA]
+ stdcall ModAppend,addr entryA,512,addr nameA
+ test eax,eax
+ jz .next
+ test [find.dwFileAttributes],FILE_ATTRIBUTE_DIRECTORY
+ jz .file
+ stdcall ModAppend,addr entryA,512,peSlashA
+ test eax,eax
+ jz .next
+ mov eax,[depth]
+ inc eax
+ stdcall PeBundleDirTree,addr child,addr entryA,eax
+ test eax,eax
+ jz .fail
+ jmp .next
+.file:
+ stdcall ExZipHasEntry,addr entryA
+ test eax,eax
+ jnz .next
+ stdcall ExZipAddFile,addr entryA,addr child
+ test eax,eax
+ jz .fail
+.next:
+ invoke FindNextFileW,[fh],addr find
+ test eax,eax
+ jnz .loop
+ invoke FindClose,[fh]
+.ok:
+ mov eax,1
+ ret
+.fail:
+ cmp [fh],-1
+ je @f
+ invoke FindClose,[fh]
+@@:
+ xor eax,eax
+ ret
+endp
+
 ; Bundle OFFSET.exe, portable offset.ini, version JSON+JAR, referenced libraries and assets.
 proc PeAddStandaloneBundle uses ebx esi edi
  locals
@@ -1185,6 +1274,23 @@ proc PeAddStandaloneBundle uses ebx esi edi
  inc [idx]
  jmp .libLoop
 .bundleAssets:
+ ; 4b. Bundle Forge/NeoForge/OFFSET FML runtime JARs stored outside libraries[]
+ stdcall LiWalkExtraRuntimeLibs,[ctx],[root],PeBundleExtraCb,liLibrariesW,peBundleLibPreA
+ ; 4c. Bundle extracted natives directory (offset-natives) if present
+ invoke lstrcpyW,addr idxPathW,peProfile+VS_PROFILE
+ invoke lstrcatW,addr idxPathW,eNativesSuffix
+ stdcall PackUiDirectory,addr idxPathW
+ test eax,eax
+ jz .chkAssets
+ invoke lstrcpyA,addr zipA,peBundleVerPreA
+ stdcall ModAppend,addr zipA,512,peVersionA
+ stdcall ModAppend,addr zipA,512,.natZipSuffix
+ test eax,eax
+ jz .done
+ stdcall PeBundleDirTree,addr idxPathW,addr zipA,0
+ test eax,eax
+ jz .done
+.chkAssets:
  ; 5. Bundle referenced asset index + objects
  stdcall JsonGet,[ctx],[root],liKeyAssetIdx
  test eax,eax
@@ -1273,6 +1379,7 @@ proc PeAddStandaloneBundle uses ebx esi edi
  stdcall FreeMem,[text]
  mov eax,[ok]
  ret
+.natZipSuffix db '/offset-natives/',0
 endp
 
 ; Case-insensitive component boundary comparison for canonical Windows paths.

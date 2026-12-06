@@ -32,6 +32,7 @@ vsHexDigits du '0123456789ABCDEF'
 vsKeyIdA db 'id',0
 vsKeyInheritsA db 'inheritsFrom',0
 vsKeyArgumentsA db 'arguments',0
+vsKeyMcArgsA db 'minecraftArguments',0
 vsKeyMainA db 'mainClass',0
 vsKeyBaseA db 'offsetBase',0
 vsKeyNormalizedA db 'offsetNormalized',0
@@ -75,6 +76,8 @@ proc VsSafeId uses ebx esi edi,text
  cmp al,'-'
  je .char
  cmp al,'_'
+ je .char
+ cmp al,'+'
  je .char
  cmp al,'0'
  jb .bad
@@ -483,7 +486,11 @@ proc VsMetadata uses ebx esi edi,record
  jnz .bad
  stdcall JsonGet,[ctx],[root],vsKeyArgumentsA
  test eax,eax
+ jnz .hasArgs
+ stdcall JsonGet,[ctx],[root],vsKeyMcArgsA
+ test eax,eax
  jz .bad
+.hasArgs:
  stdcall JsonGet,[ctx],[root],vsKeyMainA
  stdcall VsString,[ctx],eax,addr value,512
  test eax,eax
@@ -885,6 +892,7 @@ endp
 ; Engine worker helper. Never mutates the version page's vs* draft buffers.
 proc VsLaunchSettings,rootPath,id
  local record[VS_SIZE]:BYTE
+ mov [eJavaOverridden],0
  stdcall MemoryDetect
  stdcall VsRead,[rootPath],[id],addr record,0
  test eax,eax
@@ -892,6 +900,7 @@ proc VsLaunchSettings,rootPath,id
  cmp word [record+VS_JAVA],0
  je .memory
  invoke lstrcpyW,javaPath,addr record+VS_JAVA
+ mov [eJavaOverridden],1
 .memory:
  cmp dword [record+VS_MEMORY],0
  je .resolveData

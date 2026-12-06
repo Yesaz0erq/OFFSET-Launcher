@@ -26,6 +26,7 @@ jdEnvHome du 'JAVA_HOME',0
 jdEnvPf64 du 'ProgramW6432',0
 jdEnvAppData du 'APPDATA',0
 jdEnvLocal du 'LOCALAPPDATA',0
+jdEnvUserProf du 'USERPROFILE',0
 jdProgramFiles du 'C:\Program Files',0
 jdJavaw du 'javaw.exe',0
 jdBinJavaw du '\bin\javaw.exe',0
@@ -35,6 +36,8 @@ jdSlash du '\',0
 jdRelease du '\release',0
 jdRuntimeMc du '\.minecraft\runtime',0
 jdRuntimeStore du '\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime',0
+jdPrismJava du '\PrismLauncher\java',0
+jdUserJdks du '\.jdks',0
 jdWindowsX64 du '\windows-x64\',0
 jdKeyVersion db 'JAVA_VERSION="',0
 jdItemFmt du 'Java %u      %s',0
@@ -477,14 +480,36 @@ proc JavaDetectSystem uses ebx esi
  jae .store
  invoke lstrcatW,pickPathW,jdRuntimeMc
  stdcall JdScanRuntime,pickPathW
+ invoke GetEnvironmentVariableW,jdEnvAppData,pickPathW,600
+ test eax,eax
+ jz .store
+ cmp eax,600
+ jae .store
+ invoke lstrcatW,pickPathW,jdPrismJava
+ stdcall JdScanDir,pickPathW,jdBinJavaw
 .store:
  invoke GetEnvironmentVariableW,jdEnvLocal,pickPathW,500
  test eax,eax
- jz .path
+ jz .userJdks
  cmp eax,500
- jae .path
+ jae .userJdks
  invoke lstrcatW,pickPathW,jdRuntimeStore
  stdcall JdScanRuntime,pickPathW
+ invoke GetEnvironmentVariableW,jdEnvLocal,pickPathW,500
+ test eax,eax
+ jz .userJdks
+ cmp eax,500
+ jae .userJdks
+ invoke lstrcatW,pickPathW,jdPrismJava
+ stdcall JdScanDir,pickPathW,jdBinJavaw
+.userJdks:
+ invoke GetEnvironmentVariableW,jdEnvUserProf,pickPathW,600
+ test eax,eax
+ jz .path
+ cmp eax,600
+ jae .path
+ invoke lstrcatW,pickPathW,jdUserJdks
+ stdcall JdScanDir,pickPathW,jdBinJavaw
 .path:
  invoke SearchPathW,0,jdJavaw,0,1024,jdItem,0
  test eax,eax
@@ -523,12 +548,15 @@ proc JdDetectJavaMajor uses esi,pathW
  ret
 endp
 
-; Worker-safe lookup for the highest installed Java >= minMajor.
-; Copies path into outPathW and returns major version (or 1 if minMajor==0 and unknown), 0 if none.
+; Worker-safe smart Java selector.
+; - When minMajor > 0: chooses the CLOSEST compatible JDK (smallest major >= minMajor,
+;   so MC 1.20.1 needing 17 picks JDK 17 over 21 over 26, avoiding ASM version crashes).
+; - When minMajor == 0: prefers LTS JDK 21 > JDK 17 > highest supported <= 24 > newer > shim(0).
 proc JdFindBestJava uses ebx esi edi,minMajor,outPathW
- local bestMajor:DWORD,bestIdx:DWORD
+ local bestScore:DWORD,bestMajor:DWORD,bestIdx:DWORD
  mov [jdCount],0
  stdcall JavaDetectSystem
+ mov [bestScore],0
  mov [bestMajor],0
  mov [bestIdx],-1
  xor ebx,ebx
@@ -538,18 +566,45 @@ proc JdFindBestJava uses ebx esi edi,minMajor,outPathW
  mov eax,[jdMajor+ebx*4]
  cmp [minMajor],0
  jne .checkMin
- ; Any valid Java acceptable; prefer highest known major, else first valid entry.
+ ; minMajor == 0: rank Java 21 (1000) > Java 17 (900) > 8..24 (500+major) > >24 (100+major) > 0 (1)
+ mov edx,1
+ test eax,eax
+ jz .cmpScore
+ cmp eax,21
+ jne .not21
+ mov edx,1000
+ jmp .cmpScore
+.not21:
+ cmp eax,17
+ jne .not17
+ mov edx,900
+ jmp .cmpScore
+.not17:
+ cmp eax,24
+ ja .veryNew
+ lea edx,[eax+500]
+ jmp .cmpScore
+.veryNew:
+ lea edx,[eax+100]
+.cmpScore:
  cmp [bestIdx],-1
- je .take
- cmp eax,[bestMajor]
+ je .takeScore
+ cmp edx,[bestScore]
  jbe .next
- jmp .take
+.takeScore:
+ mov [bestScore],edx
+ mov [bestMajor],eax
+ mov [bestIdx],ebx
+ jmp .next
 .checkMin:
  cmp eax,[minMajor]
  jb .next
+ cmp [bestIdx],-1
+ je .takeMin
+ ; Prefer the SMALLEST major >= minMajor (exact match wins immediately).
  cmp eax,[bestMajor]
- jbe .next
-.take:
+ jae .next
+.takeMin:
  mov [bestMajor],eax
  mov [bestIdx],ebx
 .next:

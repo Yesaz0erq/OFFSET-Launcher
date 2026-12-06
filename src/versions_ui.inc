@@ -654,6 +654,7 @@ proc VersionRequestRemoval uses ebx,root,nameW
   canonicalSaved rw 1024
   canonicalRoot rw 1024
   changed dd ?
+  permanent dd ?
  endl
  cmp [busy],0
  jne .done
@@ -662,12 +663,22 @@ proc VersionRequestRemoval uses ebx,root,nameW
  test eax,eax
  jz .failed
  cinvoke wsprintfW,addr prompt,sVTrashConfirm,addr removed
- invoke MessageBoxW,[hWnd],addr prompt,sVTrash,MB_YESNO+MB_ICONQUESTION+MB_DEFBUTTON2
+ invoke MessageBoxW,[hWnd],addr prompt,sVTrash,MB_YESNOCANCEL+MB_ICONWARNING+MB_DEFBUTTON3
  cmp eax,IDYES
+ je .doPermanent
+ cmp eax,IDNO
  jne .done
+ mov [permanent],0
  stdcall VersionTrash,addr canonicalRoot,addr removed
  test eax,eax
  jz .failed
+ jmp .afterDelete
+.doPermanent:
+ mov [permanent],1
+ stdcall VersionDeletePermanent,addr canonicalRoot,addr removed
+ test eax,eax
+ jz .failed
+.afterDelete:
  stdcall HideVersionPageControls
  mov [vmActive],0
  mov [versionTab],0
@@ -711,7 +722,12 @@ proc VersionRequestRemoval uses ebx,root,nameW
  stdcall VersionStatusW,sVTrashSaveFailed
  ret
 .success:
- stdcall VersionStatusW,sVTrashed
+ mov eax,sVTrashed
+ cmp [permanent],0
+ je @f
+ mov eax,sVDeleted
+@@:
+ stdcall VersionStatusW,eax
  ret
 .failed:
  stdcall VersionStatusW,sVTrashFailed

@@ -30,6 +30,7 @@ eAssetError dd 0
 eRequiredJavaMajor dd 0
 eSelectedJavaMajor dd 0
 eJavaBestMajor dd 0
+eJavaOverridden dd 0
 eAssetThreads dd 8 dup(0)
 eDigestLen dd 16
 eProvider dd 0
@@ -37,6 +38,7 @@ eHashHandle dd 0
 eVersions du '\versions\',0
 eMinecraft du '\.minecraft',0
 eLibraries du '\libraries\',0
+eLibrariesDir du '\libraries',0
 eAssets du '\assets',0
 eObjects du '\assets\objects\',0
 eIndexes du '\assets\indexes\',0
@@ -85,6 +87,7 @@ eKeyNormalized db 'offsetNormalized',0
 eKeyNativeDir db 'offsetNatives',0
 eNativeDirPrefix db 'offset-natives-',0
 eKeyArguments db 'arguments',0
+eKeyMcArgs db 'minecraftArguments',0
 eKeyJvm db 'jvm',0
 eKeyGame db 'game',0
 eKeyValue db 'value',0
@@ -159,7 +162,7 @@ eErrTar db 'Native extraction failed. Windows tar.exe is required for this Minec
 eErrExit db 'Minecraft exited with an error. Check the game logs/latest.log and Java version.',0
 eErrCancel db 'Operation cancelled. Verified downloaded files are kept.',0
 ; Placeholder table. Pointer pairs terminated by zero; values resolved at launch.
-ePlaceholders dd ePhName,eName,ePhVersion,selectedVersion,ePhGame,eGameUtf,ePhAssets,eAssetsUtf,ePhIndex,eIndexId,ePhUuid,eUuid,ePhToken,authToken,ePhType,eUserType,ePhProps,eUserProps,ePhNative,eNativeUtf,ePhLauncher,eLauncher,ePhLauncherVer,eLauncherVersion,ePhClass,eClasspath,ePhLib,eLibUtf,ePhSep,eSemi,ePhClient,clientId,ePhXuid,authXuid,ePhVerType,eDefaultType,0,0
+ePlaceholders dd ePhName,eName,ePhVersion,selectedVersion,ePhGame,eGameUtf,ePhAssets,eAssetsUtf,ePhIndex,eIndexId,ePhUuid,eUuid,ePhToken,authToken,ePhType,eUserType,ePhProps,eUserProps,ePhNative,eNativeUtf,ePhLauncher,eLauncher,ePhLauncherVer,eLauncherVersion,ePhClass,eClasspath,ePhLib,eLibUtf,ePhSep,eSemi,ePhClient,clientId,ePhXuid,authXuid,ePhVerType,eDefaultType,ePhSession,authToken,ePhGameAssets,eAssetsUtf,ePhPrimaryJar,ePrimaryJarName,ePhResW,eResW,ePhResH,eResH,ePhQuickPath,eEmpty,ePhQuickSingle,eEmpty,ePhQuickMulti,eEmpty,ePhQuickRealms,eEmpty,0,0
 ePhName db 'auth_player_name}',0
 ePhVersion db 'version_name}',0
 ePhGame db 'game_directory}',0
@@ -179,6 +182,19 @@ ePhSep db 'classpath_separator}',0
 ePhClient db 'clientid}',0
 ePhXuid db 'auth_xuid}',0
 ePhVerType db 'version_type}',0
+ePhSession db 'auth_session}',0
+ePhGameAssets db 'game_assets}',0
+ePhPrimaryJar db 'primary_jar_name}',0
+ePhResW db 'resolution_width}',0
+ePhResH db 'resolution_height}',0
+ePhQuickPath db 'quickPlayPath}',0
+ePhQuickSingle db 'quickPlaySingleplayer}',0
+ePhQuickMulti db 'quickPlayMultiplayer}',0
+ePhQuickRealms db 'quickPlayRealms}',0
+eResW db '854',0
+eResH db '480',0
+eJarSuffixA db '.jar',0
+ePrimaryJarName rb 160
 
 eInfo STARTUPINFO
 eProcess PROCESS_INFORMATION
@@ -254,6 +270,11 @@ proc EngineInit uses ebx esi edi
  jne .done
  .search:
  mov word [javaPath],0
+ if defined JdFindBestJava
+ stdcall JdFindBestJava,0,javaPath
+ test eax,eax
+ jnz .done
+ end if
  invoke SearchPathW,0,eJavaName,0,1024,javaPath,0
  .done:
  stdcall EnsureDirectory,gameDir
@@ -332,7 +353,11 @@ proc EStandaloneProfile uses ebx esi,path
  jnz .done
  stdcall JsonGet,[context],[root],eKeyArguments
  test eax,eax
+ jnz .hasArgs
+ stdcall JsonGet,[context],[root],eKeyMcArgs
+ test eax,eax
  jz .done
+.hasArgs:
  stdcall JsonGet,[context],[root],eKeyMain
  test eax,eax
  jz .done
@@ -359,6 +384,8 @@ proc EValidateVersion uses esi
  cmp al,'-'
  je .good
  cmp al,'_'
+ je .good
+ cmp al,'+'
  je .good
  cmp al,'0'
  jb .bad
@@ -484,7 +511,11 @@ proc ELoadMetadata
  jnz .inherited
  stdcall JsonGet,[eMeta],[eRoot],eKeyArguments
  test eax,eax
+ jnz .argsPresent
+ stdcall JsonGet,[eMeta],[eRoot],eKeyMcArgs
+ test eax,eax
  jz .old
+.argsPresent:
  stdcall ESelectNativePath
  test eax,eax
  jz .bad
@@ -567,18 +598,52 @@ proc EJavaMajorFromPath uses esi, path
  jmp .scan
 endp
 
-; Select the highest installed JDK satisfying the version manifest requirement.
+; Select the closest compatible installed JDK satisfying the version manifest requirement.
 ; Checks <home>\release first and scans all vendor/runtime directories via pickers.
+; When no per-version Java override is set and the global Java is newer than required
+; (e.g. JDK 26 on MC 1.20.1 needing Java 17), auto-switches to a closer installed JDK.
 proc EEnsureJavaVersion uses ebx esi edi
+ mov [eSelectedJavaMajor],0
  mov eax,[eRequiredJavaMajor]
  test eax,eax
- jz .okay
+ jz .noReq
  cmp word [javaPath],0
  je .searchAll
  stdcall JdDetectJavaMajor,javaPath
  mov [eSelectedJavaMajor],eax
  cmp eax,[eRequiredJavaMajor]
+ jb .searchAll
+ je .okay
+ ; Selected Java is strictly newer than required; prefer a closer installed JDK unless overridden.
+ cmp [eJavaOverridden],0
+ jne .okay
+ stdcall JdFindBestJava,[eRequiredJavaMajor],eJavaCandidate
+ test eax,eax
+ jz .okay
+ cmp eax,[eSelectedJavaMajor]
  jae .okay
+ invoke lstrcpyW,javaPath,eJavaCandidate
+ mov [eSelectedJavaMajor],eax
+ jmp .okay
+.noReq:
+ cmp word [javaPath],0
+ jne .checkExist
+ stdcall JdFindBestJava,0,eJavaCandidate
+ test eax,eax
+ jz .okay
+ invoke lstrcpyW,javaPath,eJavaCandidate
+ mov [eSelectedJavaMajor],eax
+ jmp .okay
+.checkExist:
+ invoke GetFileAttributesW,javaPath
+ cmp eax,-1
+ jne .okay
+ stdcall JdFindBestJava,0,eJavaCandidate
+ test eax,eax
+ jz .okay
+ invoke lstrcpyW,javaPath,eJavaCandidate
+ mov [eSelectedJavaMajor],eax
+ jmp .okay
 .searchAll:
  stdcall JdFindBestJava,[eRequiredJavaMajor],eJavaCandidate
  test eax,eax
@@ -810,15 +875,28 @@ proc EGetArtifact uses ebx, ctx, artifact
  stdcall EArtifactPath
  test eax,eax
  jz .bad
+ mov byte [eUrl],0
  stdcall JsonGet,[ctx],[artifact],eKeyUrl
  stdcall JsonString,[ctx],eax,eUrl,4096
  cmp eax,4096
  jae .bad
+ mov byte [eHash],0
  stdcall JsonGet,[ctx],[artifact],eKeySha
  stdcall JsonString,[ctx],eax,eHash,64
  cmp eax,40
- jne .bad
+ jne .localFallback
+ cmp byte [eUrl],0
+ je .localFallback
  stdcall McDownload,eUrl,ePath,eHash,1
+ ret
+.localFallback:
+ ; Forge/NeoForge/PCL patched local artifacts may carry empty url/sha1.
+ invoke GetFileAttributesW,ePath
+ cmp eax,-1
+ je .bad
+ test eax,FILE_ATTRIBUTE_DIRECTORY
+ jnz .bad
+ mov eax,1
  ret
  .bad: xor eax,eax
  ret
@@ -1445,6 +1523,7 @@ proc EIdentity uses ebx esi edi
  loop .encode
  mov byte [edi],0
  mov dword [ePlaceholders+6*8+4],eOfflineToken
+ mov dword [ePlaceholders+18*8+4],eOfflineToken
  mov dword [ePlaceholders+7*8+4],eOfflineType
  mov dword [ePlaceholders+16*8+4],eEmpty
  mov eax,1
@@ -1470,6 +1549,7 @@ end if
  invoke lstrcpyA,eName,authName
  invoke lstrcpyA,eUuid,authUuid
  mov dword [ePlaceholders+6*8+4],authToken
+ mov dword [ePlaceholders+18*8+4],authToken
  mov dword [ePlaceholders+7*8+4],eUserType
  mov dword [ePlaceholders+16*8+4],authXuid
  mov eax,1
@@ -1489,6 +1569,7 @@ if defined OFFSET_YGGDRASIL
  invoke lstrcpyA,eName,yggProfileName
  invoke lstrcpyA,eUuid,yggProfileUuid
  mov dword [ePlaceholders+6*8+4],yggAccessToken
+ mov dword [ePlaceholders+18*8+4],yggAccessToken
  mov dword [ePlaceholders+7*8+4],eMojangType
  mov dword [ePlaceholders+16*8+4],eEmpty
  mov eax,1
@@ -1944,7 +2025,11 @@ proc EModuleOnly uses ebx esi edi,artifact
  mov dword [state],0
  mov dword [state+4],0
  stdcall JsonGet,[eMeta],[eRoot],eKeyArguments
+ test eax,eax
+ jz .done
  stdcall JsonGet,[eMeta],eax,eKeyJvm
+ test eax,eax
+ jz .done
  mov [list],eax
  stdcall JsonCount,[eMeta],eax
  mov [count],eax
@@ -2011,9 +2096,36 @@ proc EBuildClasspath uses ebx esi edi
  stdcall JsonGet,[eMeta],[lib],eKeyDownloads
  stdcall JsonGet,[eMeta],eax,eKeyArtifact
  test eax,eax
- jz .next
+ jz .tryMaven
  stdcall JsonGet,[eMeta],eax,eKeyPath
  stdcall JsonString,[eMeta],eax,eRel,4096
+ test eax,eax
+ jnz .haveLibRel
+.tryMaven:
+ ; Skip natives-only library entries (classifiers/natives with no artifact).
+ stdcall JsonGet,[eMeta],[lib],eKeyNatives
+ test eax,eax
+ jnz .next
+ stdcall JsonGet,[eMeta],[lib],eKeyDownloads
+ stdcall JsonGet,[eMeta],eax,eKeyClassifiers
+ test eax,eax
+ jnz .next
+ if defined PMavenParse
+ stdcall JsonGet,[eMeta],[lib],eKeyName
+ stdcall JsonString,[eMeta],eax,pName,512
+ test eax,eax
+ jz .next
+ stdcall PMavenParse,pName
+ test eax,eax
+ jz .next
+ stdcall PMavenPath
+ test eax,eax
+ jz .next
+ invoke lstrcpyA,eRel,pRel
+ else
+ jmp .next
+ end if
+.haveLibRel:
  stdcall EArtifactPath
  test eax,eax
  jz .bad
@@ -2043,7 +2155,16 @@ endp
 proc ERootRelative uses ebx esi edi,path,destination,capacity
  invoke lstrlenW,gameDir
  mov esi,[path]
- lea esi,[esi+eax*2+2]
+ lea esi,[esi+eax*2]
+.skipSep:
+ cmp word [esi],92
+ je .advSep
+ cmp word [esi],'/'
+ jne .sepDone
+.advSep:
+ add esi,2
+ jmp .skipSep
+.sepDone:
  mov edi,[destination]
  mov ebx,[capacity]
  cmp [eRuntimeIsolated],0
@@ -2265,11 +2386,79 @@ proc EContainsToken uses esi edi, source
  ret
 endp
 
+; Split legacy minecraftArguments string by whitespace, expand placeholders, append to eCommand.
+proc EEmitLegacyArgs uses ebx esi edi,source
+ mov esi,[source]
+.skip:
+ mov al,[esi]
+ test al,al
+ jz .ok
+ cmp al,' '
+ je .adv
+ cmp al,9
+ je .adv
+ cmp al,13
+ je .adv
+ cmp al,10
+ je .adv
+ jmp .tokStart
+.adv:
+ inc esi
+ jmp .skip
+.tokStart:
+ mov edi,eValue
+.tok:
+ lodsb
+ test al,al
+ je .tokEnd
+ cmp al,' '
+ je .tokMid
+ cmp al,9
+ je .tokMid
+ cmp al,13
+ je .tokMid
+ cmp al,10
+ je .tokMid
+ cmp edi,eValue+65530
+ jae .bad
+ stosb
+ jmp .tok
+.tokMid:
+ mov byte [edi],0
+ cmp edi,eValue
+ je .skip
+ stdcall EExpand,eValue
+ test eax,eax
+ jz .bad
+ stdcall EAppendCommand,eExpanded
+ test eax,eax
+ jz .bad
+ jmp .skip
+.tokEnd:
+ mov byte [edi],0
+ cmp edi,eValue
+ je .ok
+ stdcall EExpand,eValue
+ test eax,eax
+ jz .bad
+ stdcall EAppendCommand,eExpanded
+ test eax,eax
+ jz .bad
+.ok:
+ mov eax,1
+ ret
+.bad:
+ xor eax,eax
+ ret
+endp
+
 proc EPrepareLaunch uses ebx esi edi
  cmp [eRuntimeIsolated],0
  jne .runtimeReady
  invoke lstrcpyW,eRuntimeDirW,gameDir
 .runtimeReady:
+ invoke lstrcpyA,ePrimaryJarName,selectedVersion
+ invoke lstrcatA,ePrimaryJarName,eJarSuffixA
  invoke lstrcpyA,eDefaultType,eReleaseType
  stdcall JsonGet,[eMeta],[eRoot],eKeyType
  stdcall JsonString,[eMeta],eax,eBuf,128
@@ -2306,14 +2495,16 @@ proc EPrepareLaunch uses ebx esi edi
  jz .args
  invoke lstrcpyW,ePath,gameDir
  invoke lstrcatW,ePath,eAssets
+ stdcall EnsureDirectory,ePath
  stdcall ERootRelative,ePath,eAssetsUtf,8192
  test eax,eax
  jz .args
  invoke lstrcpyW,ePath,gameDir
- invoke lstrcatW,ePath,eLibraries
+ invoke lstrcatW,ePath,eLibrariesDir
  stdcall ERootRelative,ePath,eLibUtf,8192
  test eax,eax
  jz .args
+ mov byte [eIndexId],0
  stdcall JsonGet,[eMeta],[eRoot],eKeyAssets
  stdcall JsonGet,[eMeta],eax,eKeyId
  stdcall JsonString,[eMeta],eax,eIndexId,128
@@ -2323,12 +2514,29 @@ proc EPrepareLaunch uses ebx esi edi
  mov byte [eCommand],0
  stdcall JsonGet,[eMeta],[eRoot],eKeyArguments
  mov ebx,eax
+ test ebx,ebx
+ jz .defaultJvm
  stdcall JsonGet,[eMeta],ebx,eKeyJvm
  test eax,eax
- jz .args
+ jz .defaultJvm
  stdcall EArgumentArray,eax,0
  test eax,eax
  jz .args
+ jmp .afterBaseJvm
+.defaultJvm:
+ stdcall EExpand,eNativeArg
+ test eax,eax
+ jz .args
+ stdcall EAppendJava,eExpanded
+ test eax,eax
+ jz .args
+ stdcall EAppendJava,eCpFlag
+ test eax,eax
+ jz .args
+ stdcall EAppendJava,eClasspath
+ test eax,eax
+ jz .args
+.afterBaseJvm:
 if defined jvmArgs
     invoke WideCharToMultiByte,65001,0,jvmArgs,-1,eScratch,32768,0,0
     test eax,eax
@@ -2420,12 +2628,26 @@ end if
  stdcall EAppendCommand,eScratch
  test eax,eax
  jz .args
+ test ebx,ebx
+ jz .legacyGame
  stdcall JsonGet,[eMeta],ebx,eKeyGame
  test eax,eax
- jz .args
+ jz .legacyGame
  stdcall EArgumentArray,eax,1
  test eax,eax
  jz .args
+ jmp .gameDone
+.legacyGame:
+ stdcall JsonGet,[eMeta],[eRoot],eKeyMcArgs
+ test eax,eax
+ jz .args
+ stdcall JsonString,[eMeta],eax,eScratch,32768
+ test eax,eax
+ jz .args
+ stdcall EEmitLegacyArgs,eScratch
+ test eax,eax
+ jz .args
+.gameDone:
  invoke MultiByteToWideChar,65001,8,eCommand,-1,eCmd,32768
  test eax,eax
  jz .args
@@ -2456,6 +2678,7 @@ proc EngineLaunch uses ebx esi edi, param
  mov eax,[memoryMb]
  mov [savedMemory],eax
  mov [eRuntimeIsolated],0
+ mov [eJavaOverridden],0
  invoke lstrcpyW,eRuntimeDirW,gameDir
  if defined OFFSET_LAUNCH_LOG
  if defined OFFSET_VERSION_SETTINGS
@@ -2638,6 +2861,7 @@ proc EngineLaunch uses ebx esi edi, param
  mov eax,[savedMemory]
  mov [memoryMb],eax
  mov [eRuntimeIsolated],0
+ mov [eJavaOverridden],0
  invoke lstrcpyW,eRuntimeDirW,gameDir
  invoke PostMessageW,[hWnd],WM_APP+2,0,0
  mov eax,[eResult]
